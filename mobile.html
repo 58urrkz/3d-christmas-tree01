@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#030712" />
+    <title>圣诞快乐 · 手机版</title>
+  </head>
+  <body>
+    <div id="m-canvas"></div>
+
+    <!-- 顶部标题 -->
+    <header class="m-head" id="m-head">
+      <div class="m-brand">
+        <span class="m-brand-icon">🎄</span>
+        <div>
+          <h1>圣诞快乐</h1>
+          <p id="m-theme-name">经典翠绿鎏金</p>
+        </div>
+      </div>
+    </header>
+
+    <!-- 镜头卡片 -->
+    <div class="m-cam" id="m-cam">
+      <div class="m-cam-view">
+        <video id="m-video" playsinline muted></video>
+        <canvas id="m-hand"></canvas>
+        <div class="m-cam-hint" id="m-cam-hint">📷<span>点这里手势操控</span></div>
+      </div>
+      <div class="m-cam-status" id="m-cam-status">未开启镜头</div>
+    </div>
+
+    <!-- 照片展示浮层 -->
+    <div class="m-photo" id="m-photo" hidden>
+      <div class="m-photo-bar">
+        <span id="m-photo-count">1 / 1</span>
+        <button id="m-photo-close" class="m-round">✕</button>
+      </div>
+      <div class="m-photo-ctrl">
+        <button id="m-prev" class="m-round m-round-lg">◀</button>
+        <button id="m-zoom" class="m-round">🔍</button>
+        <button id="m-next" class="m-round m-round-lg">▶</button>
+      </div>
+      <p class="m-photo-tip">☝️ 下一张 · ✌️ 上一张 · 🤏 放大 · 🖐️ 退出</p>
+    </div>
+
+    <!-- 开场遮罩 -->
+    <div class="m-intro" id="m-intro">
+      <div class="m-intro-inner">
+        <span class="m-intro-kicker">MERRY CHRISTMAS</span>
+        <span class="m-intro-main">圣诞快乐</span>
+        <span class="m-intro-rule"></span>
+        <span class="m-intro-note">愿这一树星光，落在你在意的人身上</span>
+      </div>
+    </div>
+    <button class="m-skip" id="m-skip">跳过开场 ›</button>
+
+    <!-- 底部控制 -->
+    <nav class="m-dock" id="m-dock">
+      <div class="m-row m-formations">
+        <button class="m-chip is-on" data-f="tree"><i>🎄</i><b>树</b></button>
+        <button class="m-chip" data-f="nebula"><i>🌌</i><b>星云</b></button>
+        <button class="m-chip" data-f="heart"><i>💖</i><b>爱心</b></button>
+        <button class="m-chip" data-f="text"><i>💌</i><b>祝福</b></button>
+        <button class="m-chip" data-f="snowflake"><i>❄️</i><b>雪花</b></button>
+        <button class="m-chip" data-f="photoWall"><i>🖼️</i><b>照片</b></button>
+      </div>
+      <div class="m-row m-actions">
+        <button class="m-icon" id="m-firework" title="放烟花">🎆</button>
+        <button class="m-icon" id="m-replay" title="重播开场">↻</button>
+        <button class="m-icon is-on" id="m-rotate" title="自动旋转">🔄</button>
+        <button class="m-icon" id="m-clean" title="纯净模式">👁️</button>
+        <div class="m-themes" id="m-themes">
+          <button data-t="classic" class="m-dot is-on" style="--c:#22c55e"></button>
+          <button data-t="aurora" class="m-dot" style="--c:#38bdf8"></button>
+          <button data-t="sakura" class="m-dot" style="--c:#f472b6"></button>
+          <button data-t="cyber" class="m-dot" style="--c:#e879f9"></button>
+        </div>
+      </div>
+    </nav>
+
+    <div class="m-toast" id="m-toast"></div>
+
+    <script type="module" src="/src/mobile/mobile.js"></script>
+  </body>
+</html>

@@ -1,0 +1,302 @@
+import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+
+const HAND_CONNECTIONS = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [17, 18], [18, 19], [19, 20],
+  [0, 17],
+];
+
+export const GESTURE_META = {
+  none: { icon: '✨', label: '等待手势', desc: '请将手掌放入镜头中央' },
+  fist: { icon: '✊', label: '握拳 · 圣诞树', desc: '聚拢为经典 3D 粒子圣诞树' },
+  open: { icon: '🖐️', label: '张开手掌 · 星云', desc: '粒子炸开化作漫天星河，移动手掌旋转视角' },
+  pinch: { icon: '🤏', label: '捏合 · 爱心', desc: '聚拢成 3D 跳动粒子爱心' },
+  victory: { icon: '✌️', label: '剪刀手 · 祝福', desc: '变换为「圣诞快乐」立体祝福字样' },
+  ok: { icon: '👌', label: 'OK · 照片', desc: '把照片粒子从树里召唤出来，平铺展示' },
+  point: { icon: '☝️', label: '单指 · 换肤', desc: '切换圣诞树主题配色' },
+  thumb_up: { icon: '👍', label: '点赞 · 雪花烟花', desc: '变换水晶雪花并绽放节日烟花' },
+};
+
+function dist2D(a, b) {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  return Math.hypot(dx, dy);
+}
+
+function classifyGesture(lm) {
+  const wrist = lm[0];
+  const palmScale = Math.max(dist2D(wrist, lm[9]), 0.04);
+
+  const isExtended = (tipIdx, pipIdx, mcpIdx) => {
+    const tipW = dist2D(lm[tipIdx], wrist);
+    const pipW = dist2D(lm[pipIdx], wrist);
+    const tipM = dist2D(lm[tipIdx], lm[mcpIdx]);
+    return tipW > pipW * 1.12 && tipM > palmScale * 0.55;
+  };
+
+  const indexExt = isExtended(8, 6, 5);
+  const middleExt = isExtended(12, 10, 9);
+  const ringExt = isExtended(16, 14, 13);
+  const pinkyExt = isExtended(20, 18, 17);
+
+  const thumbExt =
+    dist2D(lm[4], lm[17]) > palmScale * 1.0 &&
+    dist2D(lm[4], lm[2]) > palmScale * 0.48;
+  const thumbUp =
+    thumbExt &&
+    lm[4].y < lm[3].y - 0.03 &&
+    lm[4].y < lm[2].y - 0.06 &&
+    lm[4].y < lm[5].y;
+
+  const pinchDist = dist2D(lm[4], lm[8]) / palmScale;
+  const indexAway = dist2D(lm[8], wrist) > palmScale * 0.92;
+
+  // 0. OK 手势：拇指食指成环 + 其余三指张开 → 召唤照片
+  if (pinchDist < 0.45 && middleExt && ringExt && pinkyExt) {
+    return 'ok';
+  }
+  // 1. Pinch (thumb + index touching away from palm)
+  if (pinchDist < 0.36 && indexAway && !ringExt) {
+    return 'pinch';
+  }
+  // 2. Open Palm (4+ fingers extended)
+  if (indexExt && middleExt && ringExt && (pinkyExt || thumbExt)) {
+    return 'open';
+  }
+  // 3. Victory (index + middle)
+  if (indexExt && middleExt && !ringExt && !pinkyExt) {
+    return 'victory';
+  }
+  // 4. Single Index Point (only index)
+  if (indexExt && !middleExt && !ringExt && !pinkyExt) {
+    return 'point';
+  }
+  // 5. Thumb Up (only thumb pointing up)
+  if (thumbUp && !indexExt && !middleExt && !ringExt && !pinkyExt) {
+    return 'thumb_up';
+  }
+  // 6. Fist (all fingers curled)
+  if (!indexExt && !middleExt && !ringExt && !pinkyExt) {
+    return 'fist';
+  }
+
+  return 'none';
+}
+
+export class HandGestureTracker {
+  constructor({ videoEl, canvasEl, onResult, onStatus }) {
+    this.videoEl = videoEl;
+    this.canvasEl = canvasEl;
+    this.ctx = canvasEl.getContext('2d');
+    this.onResult = onResult;
+    this.onStatus = onStatus;
+
+    this.landmarker = null;
+    this.stream = null;
+    this.running = false;
+    this.lastVideoTime = -1;
+
+    this.history = [];
+    this.stableGesture = 'none';
+    this.smoothX = 0.5;
+    this.smoothY = 0.5;
+    this.smoothSpread = 1.0;
+    this.accentColor = '#22c55e';
+  }
+
+  setAccentColor(color) {
+    this.accentColor = color;
+  }
+
+  async init() {
+    if (this.landmarker) return;
+    this.onStatus?.('loading', '正在加载手势识别引擎...');
+
+    const base = import.meta.env.BASE_URL || './';
+    const wasmRoot = `${base}wasm`;
+    const modelPath = `${base}models/hand_landmarker.task`;
+
+    const vision = await FilesetResolver.forVisionTasks(wasmRoot);
+    try {
+      this.landmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: modelPath,
+          delegate: 'GPU',
+        },
+        runningMode: 'VIDEO',
+        numHands: 1,
+        minHandDetectionConfidence: 0.55,
+        minHandPresenceConfidence: 0.55,
+        minTrackingConfidence: 0.55,
+      });
+    } catch {
+      // Fallback to CPU delegate if WebGL delegate isn't available
+      this.landmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: modelPath,
+          delegate: 'CPU',
+        },
+        runningMode: 'VIDEO',
+        numHands: 1,
+      });
+    }
+  }
+
+  async start() {
+    await this.init();
+    this.onStatus?.('requesting', '正在请求摄像头权限...');
+
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+        facingMode: 'user',
+      },
+      audio: false,
+    });
+
+    this.videoEl.srcObject = this.stream;
+    await this.videoEl.play();
+
+    this.canvasEl.width = this.videoEl.videoWidth || 320;
+    this.canvasEl.height = this.videoEl.videoHeight || 240;
+
+    this.running = true;
+    this.onStatus?.('active', '摄像头已开启 · 手势识别中');
+    this._loop();
+  }
+
+  stop() {
+    this.running = false;
+    cancelAnimationFrame(this._raf);
+    if (this.stream) {
+      this.stream.getTracks().forEach((t) => t.stop());
+      this.stream = null;
+    }
+    this.videoEl.srcObject = null;
+    this.ctx.clearRect(0, 0, this.canvasEl.width, this.canvasEl.height);
+    this.history = [];
+    this.stableGesture = 'none';
+    this.onResult?.({ active: false, gesture: 'none', x: 0.5, y: 0.5, spread: 1.0 });
+    this.onStatus?.('stopped', '摄像头已关闭');
+  }
+
+  _loop() {
+    if (!this.running) return;
+    this._raf = requestAnimationFrame(() => this._loop());
+
+    if (this.videoEl.readyState < 2) return;
+    const now = performance.now();
+    if (this.videoEl.currentTime === this.lastVideoTime) return;
+    this.lastVideoTime = this.videoEl.currentTime;
+
+    const results = this.landmarker.detectForVideo(this.videoEl, now);
+    this._drawPreview(results);
+
+    if (results.landmarks && results.landmarks.length > 0) {
+      const lm = results.landmarks[0];
+      const rawGesture = classifyGesture(lm);
+
+      this.history.push(rawGesture);
+      if (this.history.length > 6) this.history.shift();
+
+      // Majority vote for rock-solid gesture stability
+      const counts = {};
+      for (const g of this.history) {
+        counts[g] = (counts[g] || 0) + 1;
+      }
+      let best = this.stableGesture;
+      let bestCount = 0;
+      for (const [g, c] of Object.entries(counts)) {
+        if (c > bestCount) {
+          best = g;
+          bestCount = c;
+        }
+      }
+      if (bestCount >= 4) {
+        this.stableGesture = best;
+      }
+
+      // Mirror X coordinate so it matches the mirrored preview
+      const palmX = 1 - lm[9].x;
+      const palmY = lm[9].y;
+      this.smoothX += (palmX - this.smoothX) * 0.25;
+      this.smoothY += (palmY - this.smoothY) * 0.25;
+
+      // Dynamic hand openness factor for subtle scale breathing
+      const palmScale = Math.max(dist2D(lm[0], lm[9]), 0.04);
+      const avgTipDist =
+        (dist2D(lm[8], lm[0]) +
+          dist2D(lm[12], lm[0]) +
+          dist2D(lm[16], lm[0]) +
+          dist2D(lm[20], lm[0])) /
+        (4 * palmScale);
+
+      const targetSpread =
+        this.stableGesture === 'open'
+          ? Math.min(1.22, Math.max(0.92, 0.72 + avgTipDist * 0.2))
+          : 1.0;
+      this.smoothSpread += (targetSpread - this.smoothSpread) * 0.18;
+
+      this.onResult?.({
+        active: true,
+        gesture: this.stableGesture,
+        rawGesture,
+        x: this.smoothX,
+        y: this.smoothY,
+        spread: this.smoothSpread,
+      });
+    } else {
+      this.history = [];
+      this.onResult?.({
+        active: false,
+        gesture: 'none',
+        x: this.smoothX,
+        y: this.smoothY,
+        spread: 1.0,
+      });
+    }
+  }
+
+  _drawPreview(results) {
+    const { width, height } = this.canvasEl;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.clearRect(0, 0, width, height);
+
+    // Draw mirrored webcam feed
+    ctx.translate(width, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(this.videoEl, 0, 0, width, height);
+
+    if (results.landmarks && results.landmarks.length > 0) {
+      const lm = results.landmarks[0];
+
+      // Connections
+      ctx.strokeStyle = this.accentColor;
+      ctx.lineWidth = 2.2;
+      ctx.shadowColor = this.accentColor;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      for (const [a, b] of HAND_CONNECTIONS) {
+        ctx.moveTo(lm[a].x * width, lm[a].y * height);
+        ctx.lineTo(lm[b].x * width, lm[b].y * height);
+      }
+      ctx.stroke();
+
+      // Keypoints
+      ctx.shadowBlur = 6;
+      for (let i = 0; i < lm.length; i++) {
+        const isTip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
+        ctx.fillStyle = isTip ? '#fef08a' : '#ffffff';
+        ctx.beginPath();
+        ctx.arc(lm[i].x * width, lm[i].y * height, isTip ? 4 : 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+}

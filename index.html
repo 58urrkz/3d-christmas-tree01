@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>圣诞快乐 · 3D 粒子手势圣诞树</title>
+  </head>
+  <body>
+    <div id="canvas-container"></div>
+
+    <!-- Ambient background radial glow synced to theme -->
+    <div id="theme-glow" class="theme-glow"></div>
+
+    <!-- Center Toast for gesture/theme feedback -->
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Top-Left Title & Live Status -->
+    <header class="hud-panel top-left hud-item">
+      <div class="brand-row">
+        <span class="brand-icon">🎄</span>
+        <div>
+          <h1 class="brand-title">圣诞快乐 · 3D 粒子圣诞树</h1>
+          <p class="brand-subtitle">拖拽旋转 · 滚轮缩放 · 镜头手势隔空操控</p>
+        </div>
+      </div>
+      <div class="status-pills">
+        <div class="pill" id="gesture-pill">
+          <span class="pill-dot" id="camera-dot"></span>
+          <span id="gesture-status-text">未开启镜头 · 可鼠标操控</span>
+        </div>
+        <div class="pill theme-pill" id="theme-pill">
+          <span class="swatch-dot" id="theme-dot"></span>
+          <span id="theme-status-text">经典翠绿鎏金</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Top-Right Camera PiP & Gesture Legend -->
+    <aside class="top-right hud-item">
+      <div class="hud-panel camera-card">
+        <div class="camera-header">
+          <span class="camera-title">手势镜头</span>
+          <button id="toggle-camera-btn" class="mini-btn primary">开启镜头</button>
+        </div>
+        <div class="camera-viewport" id="camera-viewport">
+          <video id="webcam-video" playsinline muted class="hidden"></video>
+          <canvas id="hand-canvas"></canvas>
+          <div class="camera-placeholder" id="camera-placeholder">
+            <span class="cam-emoji">📷</span>
+            <span>点击「开启镜头」隔空手势互动</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-panel photo-hint" id="photo-hint">
+        <div class="legend-header">
+          <span>🖼️ 照片展示 · <em id="photo-counter">1 / 1</em></span>
+        </div>
+        <ul class="gesture-list">
+          <li><span class="g-icon">☝️</span><div class="g-info"><strong>单指竖起</strong><span>下一张</span></div></li>
+          <li><span class="g-icon">✌️</span><div class="g-info"><strong>剪刀手</strong><span>上一张</span></div></li>
+          <li><span class="g-icon">🤏</span><div class="g-info"><strong>捏合</strong><span>放大 · 还原</span></div></li>
+          <li><span class="g-icon">🖐️</span><div class="g-info"><strong>张开手掌</strong><span>退出 · 回到圣诞树</span></div></li>
+          <li><span class="g-icon">👍</span><div class="g-info"><strong>点赞</strong><span>放烟花</span></div></li>
+        </ul>
+      </div>
+
+      <div class="hud-panel legend-card" id="legend-card">
+        <div class="legend-header">
+          <span>手势魔法指令</span>
+          <button id="toggle-legend-btn" class="mini-btn ghost">收起</button>
+        </div>
+        <ul class="gesture-list" id="gesture-list">
+          <li data-gesture="fist">
+            <span class="g-icon">✊</span>
+            <div class="g-info"><strong>握拳</strong><span>聚拢圣诞树</span></div>
+          </li>
+          <li data-gesture="open">
+            <span class="g-icon">🖐️</span>
+            <div class="g-info"><strong>张开手掌</strong><span>星云炸开 + 移手旋转</span></div>
+          </li>
+          <li data-gesture="pinch">
+            <span class="g-icon">🤏</span>
+            <div class="g-info"><strong>双指捏合</strong><span>3D 跳动粒子爱心</span></div>
+          </li>
+          <li data-gesture="ok">
+            <span class="g-icon">👌</span>
+            <div class="g-info"><strong>OK 手势</strong><span>照片从树里飞出来</span></div>
+          </li>
+          <li data-gesture="victory">
+            <span class="g-icon">✌️</span>
+            <div class="g-info"><strong>剪刀手</strong><span>圣诞快乐 祝福字样</span></div>
+          </li>
+          <li data-gesture="thumb_up">
+            <span class="g-icon">👍</span>
+            <div class="g-info"><strong>点赞</strong><span>水晶雪花 + 放烟花</span></div>
+          </li>
+          <li data-gesture="point">
+            <span class="g-icon">☝️</span>
+            <div class="g-info"><strong>单指竖起</strong><span>切换主题配色</span></div>
+          </li>
+        </ul>
+      </div>
+    </aside>
+
+    <!-- Bottom Interactive Dock -->
+    <nav class="hud-panel bottom-dock hud-item">
+      <div class="dock-section formations" role="group" aria-label="粒子形态">
+        <button class="dock-btn active" data-formation="tree">🎄 圣诞树</button>
+        <button class="dock-btn" data-formation="nebula">🌌 星云</button>
+        <button class="dock-btn" data-formation="heart">💖 爱心</button>
+        <button class="dock-btn" data-formation="text">💌 祝福</button>
+        <button class="dock-btn" data-formation="snowflake">❄️ 雪花</button>
+        <button class="dock-btn" data-formation="photoWall">🖼️ 照片</button>
+      </div>
+
+      <div class="dock-divider"></div>
+
+      <div class="dock-section themes" role="group" aria-label="配色主题">
+        <button class="theme-chip active" data-theme="classic" title="经典翠绿鎏金" style="--chip:#22c55e"></button>
+        <button class="theme-chip" data-theme="aurora" title="极光冰雪蓝" style="--chip:#38bdf8"></button>
+        <button class="theme-chip" data-theme="sakura" title="梦幻玫瑰金" style="--chip:#f472b6"></button>
+        <button class="theme-chip" data-theme="cyber" title="赛博霓虹夜" style="--chip:#e879f9"></button>
+      </div>
+
+      <div class="dock-divider"></div>
+
+      <div class="dock-section actions">
+        <button id="firework-btn" class="dock-btn accent" title="快捷键 Space">🎆 放烟花</button>
+        <button id="replay-btn" class="dock-btn" title="重播开头动画">▶ 开场</button>
+        <button id="photo-prev" class="dock-btn photo-only" title="上一张 (←)">◀ 上一张</button>
+        <button id="photo-next" class="dock-btn photo-only" title="下一张 (→)">下一张 ▶</button>
+        <button id="autorotate-btn" class="dock-btn active" title="开关自动旋转">🔄 自转</button>
+        <button id="hide-hud-btn" class="dock-btn" title="隐藏界面 (快捷键 H)">👁️ 纯净模式</button>
+      </div>
+    </nav>
+
+    <!-- Floating restore button when HUD is hidden -->
+    <button id="show-hud-btn" class="restore-hud-btn hidden">显示控制栏 (H)</button>
+
+    <!-- Opening cinematic overlay -->
+    <div id="intro-overlay" class="intro-overlay">
+      <div class="intro-title" id="intro-title">
+        <span class="intro-kicker">MERRY CHRISTMAS</span>
+        <span class="intro-main">圣诞快乐</span>
+        <span class="intro-rule"></span>
+        <span class="intro-note">愿这一树星光，落在你在意的人身上</span>
+      </div>
+    </div>
+    <button id="intro-skip" class="intro-skip">跳过开场 ›</button>
+
+    <!-- Initial Welcome Modal -->
+    <div id="welcome-modal" class="welcome-modal">
+      <div class="welcome-card">
+        <div class="welcome-badge">Merry Christmas · 3D Interactive</div>
+        <h2>🎄 圣诞快乐 · 隔空手势点亮粒子圣诞树</h2>
+        <p>
+          用摄像头识别手势：握拳聚树、张掌星云、捏合爱心、剪刀手送出「圣诞快乐」祝福、点赞烟花、单指换肤；
+          比个「👌」手势，藏在树身粒子里的照片会飞出来逐张展示，再用手势一张张切换、放大。也可以直接用鼠标拖拽、底部按钮或键盘操作。
+          所有视觉计算都在本地完成，不会上传任何画面。
+        </p>
+        <div class="welcome-actions">
+          <button id="welcome-start-cam" class="welcome-btn primary">📷 开启镜头手势互动</button>
+          <button id="welcome-skip" class="welcome-btn secondary">🖱️ 先随便看看</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

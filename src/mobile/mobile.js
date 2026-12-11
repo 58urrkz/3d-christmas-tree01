@@ -1,0 +1,395 @@
+import './mobile.css';
+import { TreeScene } from '../treeScene.js';
+import { HandGestureTracker } from '../handTracker.js';
+import { THEMES, THEME_ORDER } from '../themes.js';
+
+/**
+ * 手机版页面（独立入口，不改动桌面版代码）
+ * - 竖屏自适应机位：自动拉远到能装下整棵树
+ * - 照片展示按屏幕宽度自动缩放整组，不会溢出
+ * - 手势：握拳/张手/捏合/剪刀手/点赞/单指/OK，照片模式下换成翻页与放大
+ */
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  canvas: $('m-canvas'),
+  head: $('m-head'),
+  themeName: $('m-theme-name'),
+  cam: $('m-cam'),
+  camHint: $('m-cam-hint'),
+  camStatus: $('m-cam-status'),
+  video: $('m-video'),
+  hand: $('m-hand'),
+  photo: $('m-photo'),
+  photoCount: $('m-photo-count'),
+  prev: $('m-prev'),
+  next: $('m-next'),
+  zoom: $('m-zoom'),
+  photoClose: $('m-photo-close'),
+  intro: $('m-intro'),
+  introInner: document.querySelector('.m-intro-inner'),
+  skip: $('m-skip'),
+  firework: $('m-firework'),
+  replay: $('m-replay'),
+  rotate: $('m-rotate'),
+  clean: $('m-clean'),
+  themes: $('m-themes'),
+  toast: $('m-toast'),
+};
+
+const scene = new TreeScene(els.canvas);
+
+/* ---------------- 视口自适应 ---------------- */
+function fitCamera() {
+  const cam = scene.camera;
+  const tanHalf = Math.tan((cam.fov * Math.PI) / 360);
+  const dH = 11.8 / (2 * tanHalf);
+  const dW = 9.4 / (2 * tanHalf * Math.max(0.3, cam.aspect));
+  scene.homeDistance = Math.max(dH, dW);
+  scene.controls.minDistance = Math.max(7, scene.homeDistance * 0.55);
+  scene.controls.maxDistance = Math.max(24, scene.homeDistance * 1.9);
+}
+
+/** 照片展示：整组按可用宽度缩放，手机上只留中间一张也不会溢出 */
+function fitPhotoStage() {
+  const cam = scene.camera;
+  const tanHalf = Math.tan((cam.fov * Math.PI) / 360);
+  const dist = Math.max(2, cam.position.z - 4.1);
+  const halfW = tanHalf * dist * cam.aspect;
+  const k = Math.min(1, Math.max(0.34, halfW / 5.4));
+  scene.photoTree.group.scale.setScalar(k);
+  scene.photoTree.group.position.y = 1.05 * (1 - k);
+}
+
+fitCamera();
+fitPhotoStage();
+
+window.addEventListener('resize', () => {
+  setTimeout(() => {
+    fitCamera();
+    fitPhotoStage();
+  }, 60);
+});
+
+/* ---------------- 提示 ---------------- */
+let toastTimer = null;
+function toast(msg, ms = 1600) {
+  els.toast.textContent = msg;
+  els.toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => els.toast.classList.remove('show'), ms);
+}
+
+/* ---------------- 开场 ---------------- */
+const DURATION = 6.4;
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+const smoothstep = (a, b, x) => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+
+const intro = {
+  t: 0,
+  active: false,
+  shots: 0,
+  title: false,
+  hud: false,
+  camFrom: { x: 0, y: 0, z: 0 },
+  camTo: { x: 0, y: 0, z: 0 },
+
+  start() {
+    this.t = 0;
+    this.active = true;
+    this.shots = 0;
+    this.title = false;
+    this.hud = false;
+
+    scene.resetToTree();
+    scene.setBuildProgress(0);
+    scene.setStarGlow(0);
+    scene.setSnowFade(0);
+    scene.setExposure(0.6);
+    scene.setBloom(0.04);
+    scene.setAutoRotate(true);
+    scene.controls.enabled = false;
+    scene.photoTree.setVisible(false);
+
+    const d = scene.homeDistance || 14.6;
+    this.camTo = { x: 0, y: 1.15, z: d };
+    this.camFrom = { x: d * 0.22, y: 4.4, z: d * 1.62 };
+
+    scene.camera.position.set(this.camFrom.x, this.camFrom.y, this.camFrom.z);
+    scene.controls.target.set(0, 1.4, 0);
+    scene.controls.update();
+
+    document.body.classList.add('m-intro-play');
+    els.introInner.classList.remove('show');
+    els.skip.classList.remove('is-hidden');
+  },
+
+  skip() {
+    this.t = DURATION;
+    this.apply();
+    this.finish();
+  },
+
+  finish() {
+    this.active = false;
+    document.body.classList.remove('m-intro-play');
+    els.introInner.classList.remove('show');
+    els.skip.classList.add('is-hidden');
+    scene.controls.enabled = true;
+  },
+
+  update(dt) {
+    if (!this.active) return;
+    this.t = Math.min(DURATION, this.t + dt);
+    this.apply();
+    if (this.t >= DURATION) this.finish();
+  },
+
+  apply() {
+    const t = this.t;
+    scene.setBuildProgress(smoothstep(0.35, 3.05, t));
+
+    let star = 0;
+    if (t > 2.9) {
+      star = easeOut(clamp01((t - 2.9) / 0.26)) * 1.55;
+      if (t > 3.16) star = 1.55 - 0.55 * clamp01((t - 3.16) / 0.85);
+    }
+    scene.setStarGlow(star);
+
+    const baseBloom = 0.04 + 0.38 * smoothstep(0.2, 1.6, t);
+    const flash = t > 2.9 ? Math.exp(-(t - 2.9) * 2.6) * 0.9 : 0;
+    scene.setBloom(baseBloom + flash);
+    scene.setExposure(0.6 + 0.4 * smoothstep(0.1, 1.5, t) + flash * 0.2);
+    scene.setSnowFade(smoothstep(2.9, 4.2, t));
+    scene.photoTree.setVisible(t > 3.2);
+
+    const p = easeInOut(clamp01((t - 0.05) / 3.6));
+    const cam = scene.camera;
+    cam.position.x = this.camFrom.x + (this.camTo.x - this.camFrom.x) * p;
+    cam.position.y = this.camFrom.y + (this.camTo.y - this.camFrom.y) * p;
+    cam.position.z = this.camFrom.z + (this.camTo.z - this.camFrom.z) * p;
+    scene.controls.target.set(0, 1.4 - (1.4 - 0.4) * p, 0);
+
+    if (t > 3.05 && this.shots < 1) {
+      scene.triggerFirework(3);
+      this.shots = 1;
+    }
+    if (t > 3.55 && this.shots < 2) {
+      scene.triggerFirework(2);
+      this.shots = 2;
+    }
+
+    if (!this.title && t >= 3.9) {
+      this.title = true;
+      els.introInner.classList.add('show');
+    } else if (this.title && t >= 5.5) {
+      this.title = false;
+      els.introInner.classList.remove('show');
+    }
+
+    if (!this.hud && t >= 4.95) {
+      this.hud = true;
+      document.body.classList.remove('m-intro-play');
+      fitPhotoStage();
+    }
+    if (t >= 4.85) scene.controls.enabled = true;
+  },
+};
+
+scene.onFrame = (dt) => intro.update(dt);
+
+/* ---------------- 形态 / 主题 ---------------- */
+const formationBtns = document.querySelectorAll('[data-f]');
+const themeBtns = document.querySelectorAll('[data-t]');
+
+let photoMode = false;
+
+function updatePhotoUI() {
+  photoMode = scene.currentFormation === 'photoWall';
+  els.photo.hidden = !photoMode;
+  document.body.classList.toggle('m-photo-mode', photoMode);
+  if (photoMode) els.introInner.classList.remove('show');
+  if (photoMode) {
+    const { index, total } = scene.photoTree.info;
+    els.photoCount.textContent = `${index} / ${total}`;
+    fitPhotoStage();
+  }
+}
+
+function applyFormation(id, label = '') {
+  scene.setFormation(id);
+  formationBtns.forEach((b) => b.classList.toggle('is-on', b.dataset.f === id));
+  updatePhotoUI();
+  if (label) toast(label);
+}
+
+function applyTheme(id, announce = false) {
+  const theme = THEMES[id];
+  if (!theme) return;
+  scene.setTheme(id);
+  tracker.setAccentColor(theme.badge);
+  els.themeName.textContent = theme.name;
+  themeBtns.forEach((b) => b.classList.toggle('is-on', b.dataset.t === id));
+  if (announce) toast(`🎨 ${theme.name}`);
+}
+
+function cycleTheme() {
+  const i = THEME_ORDER.indexOf(scene.currentTheme);
+  applyTheme(THEME_ORDER[(i + 1) % THEME_ORDER.length], true);
+}
+
+function photoNext() {
+  const { index, total } = scene.nextPhoto();
+  els.photoCount.textContent = `${index} / ${total}`;
+  toast(`🖼️ 第 ${index} / ${total} 张`);
+}
+
+function photoPrev() {
+  const { index, total } = scene.prevPhoto();
+  els.photoCount.textContent = `${index} / ${total}`;
+  toast(`🖼️ 第 ${index} / ${total} 张`);
+}
+
+function photoZoom() {
+  const z = scene.togglePhotoZoom();
+  toast(z ? '🔍 放大查看' : '🔍 恢复');
+}
+
+formationBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    applyFormation(btn.dataset.f, `✨ ${btn.querySelector('b').textContent}`);
+  });
+});
+
+themeBtns.forEach((btn) => {
+  btn.addEventListener('click', () => applyTheme(btn.dataset.t, true));
+});
+
+els.prev.addEventListener('click', photoPrev);
+els.next.addEventListener('click', photoNext);
+els.zoom.addEventListener('click', photoZoom);
+els.photoClose.addEventListener('click', () => applyFormation('tree', '🎄 回到圣诞树'));
+
+els.firework.addEventListener('click', () => {
+  scene.triggerFirework(3);
+  toast('🎆 节日烟花');
+});
+
+els.replay.addEventListener('click', () => {
+  if (photoMode) applyFormation('tree');
+  intro.start();
+});
+
+els.rotate.addEventListener('click', () => {
+  const next = !scene.autoRotate;
+  scene.setAutoRotate(next);
+  els.rotate.classList.toggle('is-on', next);
+});
+
+els.clean.addEventListener('click', () => {
+  const on = document.body.classList.toggle('m-clean');
+  toast(on ? '👁️ 纯净模式（再点一次退出）' : '👁️ 恢复界面');
+  els.clean.classList.toggle('is-on', on);
+});
+
+els.skip.addEventListener('click', () => intro.skip());
+
+/* ---------------- 手势 ---------------- */
+let lastGesture = 'none';
+let lastThumb = 0;
+let lastPoint = 0;
+let camOpen = false;
+
+const tracker = new HandGestureTracker({
+  videoEl: els.video,
+  canvasEl: els.hand,
+  onStatus: (state, msg) => {
+    if (state === 'active') {
+      camOpen = true;
+      els.cam.classList.add('is-open');
+      els.camStatus.textContent = '手势已开启';
+    } else if (state === 'loading' || state === 'requesting') {
+      els.camStatus.textContent = '开启中…';
+    } else {
+      camOpen = false;
+      els.cam.classList.remove('is-open');
+      els.camStatus.textContent = msg || '未开启镜头';
+    }
+  },
+  onResult: (res) => {
+    scene.updateHandState(res);
+    if (!res.active) {
+      lastGesture = 'none';
+      return;
+    }
+    els.camStatus.textContent = `${res.gesture === 'ok' ? '👌' : ''}`.trim() || '识别中';
+    const now = performance.now();
+
+    if (res.gesture !== lastGesture) {
+      lastGesture = res.gesture;
+
+      if (photoMode) {
+        if (res.gesture === 'point') photoNext();
+        else if (res.gesture === 'victory') photoPrev();
+        else if (res.gesture === 'pinch') photoZoom();
+        else if (res.gesture === 'open') applyFormation('tree', '🖐️ 回到圣诞树');
+        else if (res.gesture === 'fist') applyFormation('tree', '✊ 回到圣诞树');
+        else if (res.gesture === 'thumb_up') {
+          scene.triggerFirework(3);
+          toast('🎆 烟花绽放');
+        }
+        return;
+      }
+
+      if (res.gesture === 'fist') applyFormation('tree', '✊ 圣诞树');
+      else if (res.gesture === 'open') applyFormation('nebula', '🖐️ 星云');
+      else if (res.gesture === 'pinch') applyFormation('heart', '🤏 爱心');
+      else if (res.gesture === 'victory') applyFormation('text', '✌️ 祝福');
+      else if (res.gesture === 'ok') applyFormation('photoWall', '👌 照片');
+      else if (res.gesture === 'thumb_up') {
+        applyFormation('snowflake', '👍 雪花');
+        if (now - lastThumb > 1200) {
+          scene.triggerFirework(3);
+          lastThumb = now;
+        }
+      } else if (res.gesture === 'point') {
+        if (now - lastPoint > 1300) {
+          cycleTheme();
+          lastPoint = now;
+        }
+      }
+    }
+  },
+});
+
+els.cam.addEventListener('click', async () => {
+  if (camOpen) {
+    tracker.stop();
+    toast('📷 镜头已关闭');
+    return;
+  }
+  try {
+    await tracker.start();
+    toast('📷 试试握拳、比 ✌️ 或 👌');
+  } catch {
+    els.camStatus.textContent = '无法访问摄像头';
+    toast('⚠️ 没拿到摄像头权限，可用下方按钮操作');
+  }
+});
+
+/* ---------------- 启动 ---------------- */
+applyTheme('classic', false);
+updatePhotoUI();
+intro.start();
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowRight' && photoMode) photoNext();
+  else if (e.key === 'ArrowLeft' && photoMode) photoPrev();
+  else if (e.key === 'Escape' && photoMode) applyFormation('tree');
+});
