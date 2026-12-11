@@ -239,8 +239,8 @@ npx vite build -c vite.mobile.config.js   # 产物在 dist-mobile/
 
 | 依赖 | 版本 | 用途 |
 | --- | --- | --- |
-| [three](https://threejs.org/) | ^0.183.2 | 3D 渲染、泛光后期 |
-| [@mediapipe/tasks-vision](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) | ^0.10.34 | 手部关键点识别 |
+| [three](https://threejs.org/) | ^0.187.0 | 3D 渲染、泛光后期 |
+| [@mediapipe/tasks-vision](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) | ^1.3.0 | 手部关键点识别 |
 | [vite](https://vite.dev/) | ^8.0.0 | 开发服务器与打包 |
 
 祝圣诞快乐 🎄
