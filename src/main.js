@@ -3,6 +3,7 @@ import { TreeScene } from './treeScene.js';
 import { HandGestureTracker, GESTURE_META } from './handTracker.js';
 import { THEMES, THEME_ORDER } from './themes.js';
 import { IntroSequence } from './intro.js';
+import { initPhotoManager } from './photoManager.js';
 
 const container = document.getElementById('canvas-container');
 const scene = new TreeScene(container);
@@ -349,6 +350,12 @@ window.addEventListener('keydown', (e) => {
 
 // Initialize default theme styling
 applyTheme('classic', false);
+
+// 照片管理：在线上传 / 本地保存 / 清空重选
+initPhotoManager({
+  onUpdated: (sources) => scene.photoTree.setSources(sources),
+  onShow: () => applyFormation('photoWall', '🖼️ 照片已更新'),
+});
 
 // 进场即播放开场动画
 updatePhotoUI();

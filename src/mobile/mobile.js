@@ -2,6 +2,7 @@ import './mobile.css';
 import { TreeScene } from '../treeScene.js';
 import { HandGestureTracker } from '../handTracker.js';
 import { THEMES, THEME_ORDER } from '../themes.js';
+import { initPhotoManager } from '../photoManager.js';
 
 /**
  * 手机版页面（独立入口，不改动桌面版代码）
@@ -397,6 +398,12 @@ if (!secureOK) {
   els.camStatus.textContent = '当前地址不支持摄像头';
   els.cam.classList.add('is-blocked');
 }
+
+/* ---------------- 照片管理 ---------------- */
+initPhotoManager({
+  onUpdated: (sources) => scene.photoTree.setSources(sources),
+  onShow: () => applyFormation('photoWall', '🖼️ 照片已更新'),
+});
 
 /* ---------------- 启动 ---------------- */
 applyTheme('classic', false);

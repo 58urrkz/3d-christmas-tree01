@@ -1,0 +1,248 @@
+/* ============================================================
+ * 照片管理（上传 / 本地保存 / 清空重选）
+ * 独立样式，类名统一 pm- 前缀，不影响原有界面
+ * ============================================================ */
+
+.pm-fab {
+  position: fixed;
+  left: 18px;
+  bottom: 22px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 15px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(10, 16, 34, 0.62);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #e8edf6;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: transform 0.2s ease, background 0.2s ease, opacity 0.3s ease;
+}
+
+.pm-fab span {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.pm-fab:hover {
+  background: rgba(255, 255, 255, 0.14);
+  transform: translateY(-1px);
+}
+
+.pm-fab:active {
+  transform: scale(0.97);
+}
+
+/* 开场 / 纯净模式下隐藏 */
+body.intro-playing .pm-fab,
+body.m-intro-play .pm-fab,
+body.hud-hidden .pm-fab,
+body.m-clean .pm-fab {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------------- 面板 ---------------- */
+.pm-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(3, 7, 18, 0.62);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.pm-sheet[hidden] {
+  display: none;
+}
+
+.pm-card {
+  width: min(520px, 100%);
+  max-height: min(78vh, 620px);
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  border-radius: 20px;
+  background: rgba(9, 15, 32, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  color: #e8edf6;
+}
+
+.pm-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+}
+
+.pm-count {
+  font-size: 12px;
+  color: #fde047;
+  letter-spacing: 0.04em;
+}
+
+.pm-x {
+  margin-left: auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pm-tip {
+  margin: 10px 0 12px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: rgba(203, 213, 225, 0.72);
+}
+
+.pm-actions {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.pm-pick,
+.pm-clear {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.2s ease, opacity 0.2s ease;
+  text-align: center;
+}
+
+.pm-pick {
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.3), rgba(244, 63, 94, 0.26));
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fff7e6;
+  font-weight: 600;
+}
+
+.pm-pick:hover {
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.45), rgba(244, 63, 94, 0.38));
+}
+
+.pm-pick.is-full {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.pm-clear {
+  flex: 0 0 96px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #cbd5e1;
+}
+
+.pm-clear:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.pm-grid {
+  flex: 1;
+  min-height: 90px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 8px;
+  padding: 2px;
+}
+
+.pm-cell {
+  position: relative;
+  aspect-ratio: 4 / 5;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0b1224;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.pm-cell img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pm-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pm-del:hover {
+  background: rgba(239, 68, 68, 0.85);
+}
+
+.pm-empty {
+  grid-column: 1 / -1;
+  padding: 18px 6px;
+  text-align: center;
+  font-size: 11.5px;
+  color: rgba(148, 163, 184, 0.8);
+}
+
+.pm-status {
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: #86efac;
+  text-align: center;
+}
+
+.pm-status.is-error {
+  color: #fca5a5;
+}
+
+/* ---------------- 手机 ---------------- */
+@media (max-width: 640px) {
+  .pm-fab {
+    left: 12px;
+    bottom: calc(124px + env(safe-area-inset-bottom, 0px));
+    padding: 8px 13px;
+    font-size: 11.5px;
+  }
+
+  .pm-sheet {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .pm-card {
+    width: 100%;
+    max-height: 82vh;
+    border-radius: 20px 20px 0 0;
+    padding: 16px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .pm-grid {
+    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  }
+}

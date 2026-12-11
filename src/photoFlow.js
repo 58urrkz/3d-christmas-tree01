@@ -5,6 +5,7 @@
  * 返回的都是 4:5 画布，已按比例裁切好，可直接当纹理用。
  */
 import * as THREE from 'three';
+import { loadStoredSources, countPhotos } from './photoStore.js';
 
 const PHOTO_MODULES = import.meta.glob('./assets/photos/*.{jpg,jpeg,png,webp,gif,JPG,JPEG,PNG,WEBP}', {
   eager: true,
@@ -121,9 +122,19 @@ export function createPlaceholderSources(count = 12) {
   return Array.from({ length: count }, (_, i) => createPlaceholder(i, size));
 }
 
-/** 优先真实照片，没有就用占位图 */
+/** 优先用户上传到本地的照片 → 项目内置照片 → 占位图 */
 export async function getPhotoSources() {
   const urls = Object.values(PHOTO_MODULES).slice(0, MAX_PHOTOS);
+
+  // 1) 用户自己在页面上传、存在浏览器本地的照片优先
+  const storedCount = await countPhotos();
+  if (storedCount > 0) {
+    const [w, h] = texSize(storedCount);
+    const stored = await loadStoredSources({ width: w, height: h });
+    if (stored.length) return stored;
+  }
+
+  // 2) 项目里自带的照片
   if (!urls.length) return createPlaceholderSources();
 
   const [TEX_W, TEX_H] = texSize(urls.length);
