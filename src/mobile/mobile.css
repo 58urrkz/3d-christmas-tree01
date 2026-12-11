@@ -481,6 +481,18 @@ body.m-clean .m-skip {
   }
 }
 
+.m-cam.is-blocked {
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.m-cam.is-blocked .m-cam-hint {
+  color: rgba(253, 224, 71, 0.9);
+}
+
+.m-cam.is-blocked .m-cam-status {
+  color: rgba(253, 224, 71, 0.85);
+}
+
 /* 照片模式：把底部控制栏让出来给照片 */
 body.m-photo-mode .m-dock {
   opacity: 0;

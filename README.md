@@ -3,6 +3,11 @@
 一个纯前端的 3D 圣诞树小作品：22000 颗粒子组成的圣诞树，支持手势隔空操控、
 粒子变形、主题换肤、照片藏进树里再用手势召唤出来，并带一段 6.4 秒的电影感开场。
 
+**在线体验（HTTPS，手机可直接开摄像头）**
+
+- 桌面版：<https://58urrkz.github.io/3d-christmas-tree01/>
+- 手机版：<https://58urrkz.github.io/3d-christmas-tree01/mobile.html>
+
 包含两个入口：
 
 | 入口 | 说明 |
