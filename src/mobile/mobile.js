@@ -369,6 +369,11 @@ const tracker = new HandGestureTracker({
 });
 
 els.cam.addEventListener('click', async () => {
+  if (!secureOK) {
+    toast('📷 手机浏览器只允许 https 或 localhost 调用摄像头，请用 https 链接打开');
+    els.camStatus.textContent = '需要 https 地址';
+    return;
+  }
   if (camOpen) {
     tracker.stop();
     toast('📷 镜头已关闭');
@@ -382,6 +387,16 @@ els.cam.addEventListener('click', async () => {
     toast('⚠️ 没拿到摄像头权限，可用下方按钮操作');
   }
 });
+
+/* ---------------- 安全上下文检测 ---------------- */
+// 浏览器只在 https / localhost 下开放摄像头，局域网 http 访问时提前说明原因
+const secureOK = window.isSecureContext && !!navigator.mediaDevices?.getUserMedia;
+
+if (!secureOK) {
+  els.camHint.innerHTML = '🔒<span>需 https 才能开镜头</span>';
+  els.camStatus.textContent = '当前地址不支持摄像头';
+  els.cam.classList.add('is-blocked');
+}
 
 /* ---------------- 启动 ---------------- */
 applyTheme('classic', false);
