@@ -111,6 +111,88 @@ export class HandGestureTracker {
     this.accentColor = color;
   }
 
+  /** 支持 SIMD 的浏览器用 internal 版 wasm，否则用 module 版 */
+  async _supportsSimd() {
+    try {
+      return WebAssembly.validate(
+        new Uint8Array([
+          0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0,
+          65, 0, 253, 15, 26, 11,
+        ])
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** 带进度的下载，12 秒没收到数据就判定网络卡死 */
+  async _fetchProgress(url, onBytes) {
+    const res = await fetch(url, { cache: 'force-cache' });
+    if (!res.ok) throw new Error('ASSET_MISSING');
+    if (!res.body) {
+      const buf = await res.arrayBuffer();
+      onBytes(buf.byteLength);
+      return;
+    }
+
+    const reader = res.body.getReader();
+    let got = 0;
+    let lastTick = performance.now();
+    let rejectStall;
+    const stall = new Promise((_, reject) => {
+      rejectStall = () => reject(new Error('NETWORK_STALL'));
+    });
+    const timer = setInterval(() => {
+      if (performance.now() - lastTick > 12000) {
+        try {
+          reader.cancel();
+        } catch {
+          /* ignore */
+        }
+        rejectStall();
+      }
+    }, 1000);
+
+    try {
+      for (;;) {
+        const { done, value } = await Promise.race([reader.read(), stall]);
+        if (done) break;
+        got += value.byteLength;
+        lastTick = performance.now();
+        onBytes(got);
+      }
+    } finally {
+      clearInterval(timer);
+    }
+  }
+
+  /** 先把 wasm 和模型拉下来（顺带进 HTTP 缓存），顺便报进度 */
+  async _prefetch(urls) {
+    const sizes = [];
+    for (const u of urls) {
+      try {
+        const r = await fetch(u, { method: 'HEAD' });
+        sizes.push(Number(r.headers.get('content-length')) || 0);
+      } catch {
+        sizes.push(0);
+      }
+    }
+    const grand = sizes.reduce((a, b) => a + b, 0) || 1;
+    let done = 0;
+    for (let i = 0; i < urls.length; i++) {
+      const base = done;
+      await this._timeout(
+        this._fetchProgress(urls[i], (got) => {
+          this.onProgress?.(Math.min(0.99, (base + got) / grand));
+        }),
+        120000,
+        'NETWORK_STALL'
+      );
+      done += sizes[i];
+    }
+    this.onProgress?.(1);
+  }
+
   /** 给异步操作加超时，避免某些浏览器挂死不出结果 */
   _timeout(promise, ms, code) {
     let timer = null;
@@ -128,7 +210,11 @@ export class HandGestureTracker {
     const wasmRoot = `${base}wasm`;
     const modelPath = `${base}models/hand_landmarker.task`;
 
-    // 首次需要下载约 30MB（两个 wasm 变体 + 模型），慢网络下给足时间
+    // 先把资源拉下来：进度可见，慢网络也不会看起来像"卡死"
+    const simd = await this._supportsSimd();
+    const wasmFile = simd ? 'vision_wasm_internal.wasm' : 'vision_wasm_module_internal.wasm';
+    await this._prefetch([`${wasmRoot}/${wasmFile}`, modelPath]);
+
     const vision = await this._timeout(
       FilesetResolver.forVisionTasks(wasmRoot),
       90000,

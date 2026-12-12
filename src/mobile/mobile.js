@@ -305,14 +305,18 @@ els.skip.addEventListener('click', () => intro.skip());
 /** 引擎加载计时：把"卡住了"变成"还在下载第几秒" */
 let loadTimer = null;
 let loadStart = 0;
+let loadPct = 0;
 function startLoadTicker() {
   loadStart = Date.now();
+  loadPct = 0;
   clearInterval(loadTimer);
-  els.camStatus.textContent = '加载引擎 0s…';
+  els.camStatus.textContent = '加载引擎 0%';
   loadTimer = setInterval(() => {
     const sec = Math.round((Date.now() - loadStart) / 1000);
-    els.camStatus.textContent = `加载引擎 ${sec}s…（首次约 30MB）`;
-  }, 1000);
+    els.camStatus.textContent = loadPct > 0
+      ? `加载引擎 ${Math.round(loadPct * 100)}%`
+      : `加载引擎 ${sec}s…`;
+  }, 500);
 }
 function stopLoadTicker() {
   clearInterval(loadTimer);
@@ -342,6 +346,10 @@ let camOpen = false;
 const tracker = new HandGestureTracker({
   videoEl: els.video,
   canvasEl: els.hand,
+  onProgress: (p) => {
+    loadPct = p;
+    if (p >= 1) els.camStatus.textContent = '正在初始化…';
+  },
   onStatus: (state, msg) => {
     if (state === 'active') {
       stopLoadTicker();
