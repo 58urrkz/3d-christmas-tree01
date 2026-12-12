@@ -125,13 +125,15 @@ export class HandGestureTracker {
     }
   }
 
-  /** 带进度的下载，12 秒没收到数据就判定网络卡死 */
-  async _fetchProgress(url, onBytes) {
-    const res = await fetch(url, { cache: 'force-cache' });
+  /** 单个文件带进度下载；signal 可中断；12 秒没数据判定卡死 */
+  async _download(url, onProgress, signal) {
+    const res = await fetch(url, { signal, cache: 'force-cache' });
     if (!res.ok) throw new Error('ASSET_MISSING');
+    const total = Number(res.headers.get('content-length')) || 0;
+
     if (!res.body) {
       const buf = await res.arrayBuffer();
-      onBytes(buf.byteLength);
+      onProgress(buf.byteLength, total || buf.byteLength);
       return;
     }
 
@@ -159,38 +161,35 @@ export class HandGestureTracker {
         if (done) break;
         got += value.byteLength;
         lastTick = performance.now();
-        onBytes(got);
+        onProgress(got, total || got + 1);
       }
     } finally {
       clearInterval(timer);
     }
   }
 
-  /** 先把 wasm 和模型拉下来（顺带进 HTTP 缓存），顺便报进度 */
-  async _prefetch(urls) {
-    const sizes = [];
-    for (const u of urls) {
-      try {
-        const r = await fetch(u, { method: 'HEAD' });
-        sizes.push(Number(r.headers.get('content-length')) || 0);
-      } catch {
-        sizes.push(0);
-      }
+  /**
+   * wasm 同时从 CDN 和本站下载，用先到的那个（CDN 有 gzip，通常快很多），
+   * 慢的那条直接中断，不浪费流量。
+   */
+  async _raceWasm(cdnUrl, localUrl, onProgress) {
+    const withSignal = (url) => {
+      const ctrl = new AbortController();
+      return { ctrl, p: this._download(url, onProgress, ctrl.signal) };
+    };
+    const a = withSignal(cdnUrl);
+    const b = withSignal(localUrl);
+
+    try {
+      const winner = await Promise.any([
+        a.p.then(() => 'cdn'),
+        b.p.then(() => 'local'),
+      ]);
+      (winner === 'cdn' ? b : a).ctrl.abort();
+      return winner;
+    } catch {
+      throw new Error('NETWORK_STALL');
     }
-    const grand = sizes.reduce((a, b) => a + b, 0) || 1;
-    let done = 0;
-    for (let i = 0; i < urls.length; i++) {
-      const base = done;
-      await this._timeout(
-        this._fetchProgress(urls[i], (got) => {
-          this.onProgress?.(Math.min(0.99, (base + got) / grand));
-        }),
-        120000,
-        'NETWORK_STALL'
-      );
-      done += sizes[i];
-    }
-    this.onProgress?.(1);
   }
 
   /** 给异步操作加超时，避免某些浏览器挂死不出结果 */
@@ -210,13 +209,38 @@ export class HandGestureTracker {
     const wasmRoot = `${base}wasm`;
     const modelPath = `${base}models/hand_landmarker.task`;
 
-    // 先把资源拉下来：进度可见，慢网络也不会看起来像"卡死"
+    // 1) wasm：CDN 与本站并行下载，谁先到用谁（CDN 有 gzip，能省一大半流量）
     const simd = await this._supportsSimd();
     const wasmFile = simd ? 'vision_wasm_internal.wasm' : 'vision_wasm_module_internal.wasm';
-    await this._prefetch([`${wasmRoot}/${wasmFile}`, modelPath]);
+    const cdnRoot = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm';
+
+    let wasmBase = wasmRoot;
+    let cdnOK = false;
+    try {
+      const winner = await this._raceWasm(
+        `${cdnRoot}/${wasmFile}`,
+        `${wasmRoot}/${wasmFile}`,
+        (got, total) => this.onProgress?.(Math.min(0.65, (got / total) * 0.65))
+      );
+      cdnOK = winner === 'cdn';
+      wasmBase = cdnOK ? cdnRoot : wasmRoot;
+    } catch {
+      // 两条都失败，仍让 MediaPipe 自己再试一次本站
+    }
+
+    // 2) 模型只能从本站下载（7.5MB）
+    try {
+      await this._download(modelPath, (got, total) => {
+        this.onProgress?.(0.65 + Math.min(0.34, (got / total) * 0.34));
+      });
+    } catch {
+      /* 交给 FilesetResolver 之后的流程处理 */
+    }
+    this.onProgress?.(1);
+    this.onStatus?.('loading', cdnOK ? '引擎已缓存，正在初始化...' : '正在初始化引擎...');
 
     const vision = await this._timeout(
-      FilesetResolver.forVisionTasks(wasmRoot),
+      FilesetResolver.forVisionTasks(wasmBase),
       90000,
       'ENGINE_TIMEOUT'
     );

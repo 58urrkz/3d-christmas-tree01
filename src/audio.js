@@ -2,13 +2,12 @@
  * 背景音乐
  * ------------------------------------------------------------
  * 浏览器不允许无交互自动播放带声音的音频，所以策略是：
- *   1. 页面加载后先"待命"，不主动播；
- *   2. 用户第一次点击 / 触摸 / 按键时立刻开始播放（这一次算交互授权）；
- *   3. 右上角/底部有开关，状态记在 localStorage，下次沿用；
- *   4. 切到后台标签页自动暂停，回来再继续，省电。
+ *   1. 页面加载后先把整首歌下载完（避免边下边放出"一卡一卡"）
+ *   2. 用户第一次点击 / 触摸 / 按键时开始播放
+ *   3. 开关状态记在 localStorage，下次沿用
+ *   4. 切到后台标签页自动暂停，回来再继续
  */
 
-// 优先用你自己放的 mp3（同名即可），没有就用内置的公有领域铃声（wav）
 const BASE = import.meta.env.BASE_URL;
 const SOURCES = [`${BASE}music/xmas-star.mp3`, `${BASE}music/xmas-star.wav`];
 const PREF_KEY = 'xmas-music';
@@ -16,37 +15,76 @@ const TARGET_VOLUME = 0.32;
 
 export function initMusic({ onChange } = {}) {
   const audio = new Audio();
-  let srcIndex = 0;
-  audio.src = SOURCES[0];
   audio.loop = true;
   audio.preload = 'auto';
   audio.volume = 0;
 
   let hasTrack = false;
+  let ready = false;
   let playing = false;
   let unlocked = false;
   let wantOn = localStorage.getItem(PREF_KEY) !== 'off';
   let fadeTimer = null;
+  let blobUrl = null;
+  let srcIndex = 0;
 
-  const emit = () => onChange?.({ playing, hasTrack, wantOn });
+  const emit = () => onChange?.({ playing, hasTrack, wantOn, ready });
 
-  audio.addEventListener('canplaythrough', () => {
-    hasTrack = true;
-    emit();
-  }, { once: true });
-
-  audio.addEventListener('error', () => {
-    // 第一个源放不出来（比如没放 mp3）就换下一个
-    if (srcIndex < SOURCES.length - 1) {
-      srcIndex += 1;
-      audio.src = SOURCES[srcIndex];
+  /**
+   * 把音频整段抓成 Blob 再播。
+   * 直接用 <audio src> 边下边播时，网络一抖就会卡；
+   * 先下完（2~3MB）再播放，之后完全是本地数据，不会卡。
+   */
+  async function prepare(index = 0) {
+    srcIndex = index;
+    try {
+      const res = await fetch(SOURCES[index]);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buf = await res.arrayBuffer();
+      blobUrl = URL.createObjectURL(new Blob([buf], { type: 'audio/mpeg' }));
+      audio.src = blobUrl;
       audio.load();
-      return;
+      await waitCanPlay();
+      hasTrack = true;
+      ready = true;
+      emit();
+      if (wantOn && unlocked) play();
+    } catch {
+      // 下载失败就退回直连（可能是 wav 或网络问题）
+      if (index < SOURCES.length - 1) {
+        prepare(index + 1);
+        return;
+      }
+      audio.src = SOURCES[index];
+      audio.load();
+      hasTrack = false;
+      emit();
     }
-    hasTrack = false;
-    playing = false;
-    emit();
-  });
+  }
+
+  function waitCanPlay() {
+    return new Promise((resolve, reject) => {
+      const ok = () => {
+        cleanup();
+        resolve();
+      };
+      const fail = () => {
+        cleanup();
+        reject(new Error('decode failed'));
+      };
+      const cleanup = () => {
+        audio.removeEventListener('canplaythrough', ok);
+        audio.removeEventListener('error', fail);
+        clearTimeout(timer);
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        resolve(); // 超时也算可用，避免卡在"准备中"
+      }, 15000);
+      audio.addEventListener('canplaythrough', ok, { once: true });
+      audio.addEventListener('error', fail, { once: true });
+    });
+  }
 
   function fadeTo(target, duration = 900) {
     clearInterval(fadeTimer);
@@ -61,6 +99,10 @@ export function initMusic({ onChange } = {}) {
 
   async function play() {
     if (playing) return true;
+    if (!ready) {
+      wantOn = true;
+      return false;
+    }
     try {
       audio.volume = 0;
       await audio.play();
@@ -69,7 +111,6 @@ export function initMusic({ onChange } = {}) {
       emit();
       return true;
     } catch {
-      // 仍被自动播放策略拦下，等下一次交互
       playing = false;
       emit();
       return false;
@@ -96,11 +137,10 @@ export function initMusic({ onChange } = {}) {
     if (wantOn) play();
   }
 
-  window.addEventListener('pointerdown', unlock, { once: false });
+  window.addEventListener('pointerdown', unlock);
   window.addEventListener('keydown', unlock);
   window.addEventListener('touchstart', unlock, { passive: true });
 
-  // 页面隐藏时暂停，回来继续
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       if (playing) {
@@ -108,7 +148,7 @@ export function initMusic({ onChange } = {}) {
         playing = false;
         emit();
       }
-    } else if (wantOn && unlocked && !playing) {
+    } else if (wantOn && unlocked && ready && !playing) {
       audio.play().then(() => {
         playing = true;
         fadeTo(TARGET_VOLUME);
@@ -131,6 +171,8 @@ export function initMusic({ onChange } = {}) {
     toggle();
   }
 
+  prepare(0);
+
   return {
     toggle,
     setEnabled,
@@ -141,6 +183,9 @@ export function initMusic({ onChange } = {}) {
     },
     get hasTrack() {
       return hasTrack;
+    },
+    get ready() {
+      return ready;
     },
     get wantOn() {
       return wantOn;

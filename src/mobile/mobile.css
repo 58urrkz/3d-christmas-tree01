@@ -518,3 +518,21 @@ body.m-intro-play .m-cam {
 .m-cam {
   transition: opacity 0.45s ease, transform 0.45s ease;
 }
+
+/* 调试面板（?debug=1） */
+.m-debug {
+  position: fixed;
+  left: 10px;
+  bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  z-index: 70;
+  max-width: 92vw;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #7dd3fc;
+  font: 11px/1.4 ui-monospace, Consolas, monospace;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

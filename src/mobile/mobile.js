@@ -376,6 +376,8 @@ const tracker = new HandGestureTracker({
       return;
     }
     // 能走到这里说明已经识别到手（res.active = true）
+    dbgFrames += 1;
+    dbgGesture = res.gesture;
     hintShown = true;
     els.camStatus.textContent = res.gesture === 'none' ? '已识别到手' : '手势已识别';
     const now = performance.now();
@@ -454,6 +456,19 @@ if (!secureOK) {
   els.camHint.innerHTML = '🔒<span>需 https 才能开镜头</span>';
   els.camStatus.textContent = '当前地址不支持摄像头';
   els.cam.classList.add('is-blocked');
+}
+
+/* ---------------- 调试面板（?debug=1） ---------------- */
+let dbgFrames = 0;
+let dbgGesture = '-';
+const debugBox = new URLSearchParams(location.search).has('debug')
+  ? Object.assign(document.createElement('div'), { className: 'm-debug' })
+  : null;
+if (debugBox) {
+  document.body.appendChild(debugBox);
+  setInterval(() => {
+    debugBox.textContent = `引擎 ${Math.round(loadPct * 100)}% · 摄像头 ${camOpen ? '开' : '关'} · 识别帧 ${dbgFrames} · 手势 ${dbgGesture}`;
+  }, 400);
 }
 
 /* ---------------- 背景音乐 ---------------- */
