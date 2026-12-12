@@ -199,6 +199,7 @@ const intro = {
       this.hud = true;
       document.body.classList.remove('m-intro-play');
       fitPhotoStage();
+      warmupEngine();
     }
     if (t >= 4.85) scene.controls.enabled = true;
   },
@@ -353,6 +354,7 @@ const tracker = new HandGestureTracker({
   onStatus: (state, msg) => {
     if (state === 'active') {
       stopLoadTicker();
+      scene.setRenderScale(0.72);
       camOpen = true;
       els.cam.classList.add('is-open');
       els.camStatus.textContent = '手势已开启';
@@ -364,6 +366,7 @@ const tracker = new HandGestureTracker({
       startLoadTicker();
     } else {
       stopLoadTicker();
+      scene.setRenderScale(1);
       camOpen = false;
       els.cam.classList.remove('is-open');
       els.camStatus.textContent = msg || '未开启镜头';
@@ -488,6 +491,18 @@ musicBtn.addEventListener('click', () => {
   const on = music.toggle();
   toast(on ? '🎵 背景音乐已开启' : '🔇 背景音乐已关闭');
 });
+
+/* ---------------- 引擎预加载 ---------------- */
+// 摄像头授权和引擎下载是两件事：先把 10MB 引擎在后台下完，
+// 用户点开小窗时几乎立刻可用（不然就要干等一两分钟）。
+function warmupEngine() {
+  if (!secureOK) return;
+  els.camStatus.textContent = '预加载引擎…';
+  tracker.preload().then((ok) => {
+    if (camOpen) return;
+    els.camStatus.textContent = ok ? '点击开启手势' : '引擎准备失败';
+  });
+}
 
 /* ---------------- 照片管理 ---------------- */
 initPhotoManager({

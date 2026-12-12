@@ -361,8 +361,14 @@ export class HandGestureTracker {
 
     if (this.videoEl.readyState < 2) return;
     const now = performance.now();
+
+    // 检测限流：手势识别每帧都跑会把主线程吃满（表现为音乐一卡一卡），
+    // 16~18fps 对识别足够，手感和声音都稳。
+    if (now - (this.lastDetectAt || 0) < 55) return;
+
     if (this.videoEl.currentTime === this.lastVideoTime) return;
     this.lastVideoTime = this.videoEl.currentTime;
+    this.lastDetectAt = now;
 
     const results = this.landmarker.detectForVideo(this.videoEl, now);
     this._drawPreview(results);

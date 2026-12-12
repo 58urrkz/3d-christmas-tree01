@@ -528,6 +528,18 @@ export class TreeScene {
     this.renderer.toneMappingExposure = value;
   }
 
+  /** 渲染分辨率缩放（0.5~1），摄像头开启时降一档，给手势识别让出 CPU/GPU */
+  setRenderScale(scale) {
+    const pr = Math.min(window.devicePixelRatio, 2) * (scale || 1);
+    if (Math.abs((this._renderScale || 1) - (scale || 1)) < 0.01) return;
+    this._renderScale = scale || 1;
+    this.renderer.setPixelRatio(pr);
+    this.composer.setPixelRatio(pr);
+    this.composer.setSize(this.width, this.height);
+    this.mainMaterial.uniforms.uPixelRatio.value = pr;
+    this.snowMaterial.uniforms.uPixelRatio.value = pr;
+  }
+
   setAutoRotate(enabled) {
     this.autoRotate = enabled;
   }
