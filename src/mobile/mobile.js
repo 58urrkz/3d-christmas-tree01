@@ -3,6 +3,7 @@ import { TreeScene } from '../treeScene.js';
 import { HandGestureTracker } from '../handTracker.js';
 import { THEMES, THEME_ORDER } from '../themes.js';
 import { initPhotoManager } from '../photoManager.js';
+import { initMusic } from '../audio.js';
 
 /**
  * 手机版页面（独立入口，不改动桌面版代码）
@@ -425,6 +426,24 @@ if (!secureOK) {
   els.cam.classList.add('is-blocked');
 }
 
+/* ---------------- 背景音乐 ---------------- */
+const musicBtn = $('m-music');
+const music = initMusic({
+  onChange: ({ playing, wantOn, hasTrack }) => {
+    if (!hasTrack) {
+      musicBtn.textContent = '🚫';
+      return;
+    }
+    musicBtn.textContent = playing ? '🔊' : wantOn ? '🔈' : '🔇';
+    musicBtn.classList.toggle('is-on', playing);
+  },
+});
+
+musicBtn.addEventListener('click', () => {
+  const on = music.toggle();
+  toast(on ? '🎵 背景音乐已开启' : '🔇 背景音乐已关闭');
+});
+
 /* ---------------- 照片管理 ---------------- */
 initPhotoManager({
   onUpdated: (sources) => scene.photoTree.setSources(sources),
@@ -441,9 +460,3 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft' && photoMode) photoPrev();
   else if (e.key === 'Escape' && photoMode) applyFormation('tree');
 });
-
-// TEMP-CAM
-const __cq = new URLSearchParams(location.search);
-if (__cq.has('cam')) {
-  setTimeout(() => document.getElementById('m-cam')?.click(), 900);
-}

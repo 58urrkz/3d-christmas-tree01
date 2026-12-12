@@ -4,6 +4,7 @@ import { HandGestureTracker, GESTURE_META } from './handTracker.js';
 import { THEMES, THEME_ORDER } from './themes.js';
 import { IntroSequence } from './intro.js';
 import { initPhotoManager } from './photoManager.js';
+import { initMusic } from './audio.js';
 
 const container = document.getElementById('canvas-container');
 const scene = new TreeScene(container);
@@ -350,6 +351,25 @@ window.addEventListener('keydown', (e) => {
 
 // Initialize default theme styling
 applyTheme('classic', false);
+
+// 背景音乐
+const musicBtn = document.getElementById('music-btn');
+const music = initMusic({
+  onChange: ({ playing, wantOn, hasTrack }) => {
+    if (!hasTrack) {
+      musicBtn.textContent = '🚫 无音乐';
+      musicBtn.title = '没有找到音乐文件';
+      return;
+    }
+    musicBtn.textContent = playing ? '🔊 音乐' : wantOn ? '🔈 音乐' : '🔇 音乐';
+    musicBtn.classList.toggle('active', playing);
+  },
+});
+
+musicBtn.addEventListener('click', () => {
+  const on = music.toggle();
+  showToast(on ? '🎵 背景音乐已开启' : '🔇 背景音乐已关闭');
+});
 
 // 照片管理：在线上传 / 本地保存 / 清空重选
 initPhotoManager({
