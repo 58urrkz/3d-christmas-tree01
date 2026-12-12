@@ -145,21 +145,64 @@ export class HandGestureTracker {
     }
   }
 
-  async start() {
-    await this.init();
-    this.onStatus?.('requesting', '正在请求摄像头权限...');
+  /**
+   * 先要摄像头、再加载识别引擎。
+   * 顺序不能反：iOS Safari 要求 getUserMedia 必须发生在用户点击的同步调用链里，
+   * 一旦先 await 下载 wasm（几秒），手势上下文就失效，会直接抛 NotAllowedError。
+   */
+  async requestCamera() {
+    if (this.stream) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('NO_MEDIA_API');
+    }
 
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        width: { ideal: 640 },
-        height: { ideal: 480 },
-        facingMode: 'user',
-      },
-      audio: false,
-    });
+    this.onStatus?.('requesting', '正在请求摄像头权限...');
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+          facingMode: 'user',
+        },
+        audio: false,
+      });
+    } catch (err) {
+      const name = err && err.name;
+      if (name === 'NotAllowedError' || name === 'SecurityError') throw new Error('PERMISSION_DENIED');
+      if (name === 'NotFoundError' || name === 'OverconstrainedError') throw new Error('NO_CAMERA');
+      if (name === 'NotReadableError') throw new Error('CAMERA_BUSY');
+      throw err;
+    }
 
     this.videoEl.srcObject = this.stream;
-    await this.videoEl.play();
+    this.videoEl.muted = true;
+    try {
+      await this.videoEl.play();
+    } catch {
+      // 部分浏览器（尤其 iOS）此时还没解码出首帧，等 loadedmetadata 再播一次
+      await new Promise((resolve) => {
+        const done = () => resolve();
+        this.videoEl.addEventListener('loadedmetadata', () => {
+          this.videoEl.play().catch(() => {}).finally(done);
+        }, { once: true });
+        setTimeout(done, 3000);
+      });
+    }
+  }
+
+  /** 预加载识别引擎（可以在用户点开镜头之前先跑起来，减少等待） */
+  async preload() {
+    try {
+      await this.init();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async start() {
+    await this.requestCamera();
+    await this.init();
 
     this.canvasEl.width = this.videoEl.videoWidth || 320;
     this.canvasEl.height = this.videoEl.videoHeight || 240;

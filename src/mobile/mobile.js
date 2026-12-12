@@ -301,6 +301,20 @@ els.clean.addEventListener('click', () => {
 
 els.skip.addEventListener('click', () => intro.skip());
 
+/** 开镜头后 7 秒还没识别到任何手势，提示一次怎么摆 */
+let watchdogTimer = null;
+let hintShown = false;
+function startHandWatchdog() {
+  clearTimeout(watchdogTimer);
+  hintShown = false;
+  watchdogTimer = setTimeout(() => {
+    if (!camOpen || hintShown) return;
+    hintShown = true;
+    els.camStatus.textContent = '没识别到手';
+    toast('✋ 把手抬到小窗正中、五指张开，光线亮一点更准', 3600);
+  }, 7000);
+}
+
 /* ---------------- 手势 ---------------- */
 let lastGesture = 'none';
 let lastThumb = 0;
@@ -315,8 +329,12 @@ const tracker = new HandGestureTracker({
       camOpen = true;
       els.cam.classList.add('is-open');
       els.camStatus.textContent = '手势已开启';
-    } else if (state === 'loading' || state === 'requesting') {
-      els.camStatus.textContent = '开启中…';
+      toast('✋ 把手掌放进小窗里试试');
+      startHandWatchdog();
+    } else if (state === 'requesting') {
+      els.camStatus.textContent = '请允许摄像头';
+    } else if (state === 'loading') {
+      els.camStatus.textContent = '加载识别引擎…';
     } else {
       camOpen = false;
       els.cam.classList.remove('is-open');
@@ -329,7 +347,9 @@ const tracker = new HandGestureTracker({
       lastGesture = 'none';
       return;
     }
-    els.camStatus.textContent = `${res.gesture === 'ok' ? '👌' : ''}`.trim() || '识别中';
+    // 能走到这里说明已经识别到手（res.active = true）
+    hintShown = true;
+    els.camStatus.textContent = res.gesture === 'none' ? '已识别到手' : '手势已识别';
     const now = performance.now();
 
     if (res.gesture !== lastGesture) {
@@ -382,10 +402,16 @@ els.cam.addEventListener('click', async () => {
   }
   try {
     await tracker.start();
-    toast('📷 试试握拳、比 ✌️ 或 👌');
-  } catch {
-    els.camStatus.textContent = '无法访问摄像头';
-    toast('⚠️ 没拿到摄像头权限，可用下方按钮操作');
+  } catch (err) {
+    const code = err && err.message;
+    const map = {
+      PERMISSION_DENIED: '摄像头权限被拒绝，请在浏览器设置里允许后刷新页面',
+      NO_CAMERA: '没有找到可用的摄像头',
+      CAMERA_BUSY: '摄像头被其他应用占用了，关掉那个应用再试',
+      NO_MEDIA_API: '当前浏览器不支持摄像头调用',
+    };
+    els.camStatus.textContent = map[code] || '摄像头启动失败';
+    toast(`⚠️ ${map[code] || '摄像头启动失败，可用下方按钮操作'}`, 3200);
   }
 });
 
@@ -415,3 +441,9 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft' && photoMode) photoPrev();
   else if (e.key === 'Escape' && photoMode) applyFormation('tree');
 });
+
+// TEMP-CAM
+const __cq = new URLSearchParams(location.search);
+if (__cq.has('cam')) {
+  setTimeout(() => document.getElementById('m-cam')?.click(), 900);
+}
