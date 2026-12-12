@@ -111,6 +111,15 @@ export class HandGestureTracker {
     this.accentColor = color;
   }
 
+  /** 给异步操作加超时，避免某些浏览器挂死不出结果 */
+  _timeout(promise, ms, code) {
+    let timer = null;
+    const guard = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(code)), ms);
+    });
+    return Promise.race([promise, guard]).finally(() => clearTimeout(timer));
+  }
+
   async init() {
     if (this.landmarker) return;
     this.onStatus?.('loading', '正在加载手势识别引擎...');
@@ -119,30 +128,39 @@ export class HandGestureTracker {
     const wasmRoot = `${base}wasm`;
     const modelPath = `${base}models/hand_landmarker.task`;
 
-    const vision = await FilesetResolver.forVisionTasks(wasmRoot);
-    try {
-      this.landmarker = await HandLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: modelPath,
-          delegate: 'GPU',
-        },
+    // 首次需要下载约 30MB（两个 wasm 变体 + 模型），慢网络下给足时间
+    const vision = await this._timeout(
+      FilesetResolver.forVisionTasks(wasmRoot),
+      90000,
+      'ENGINE_TIMEOUT'
+    );
+
+    const build = (delegate) =>
+      HandLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: modelPath, delegate },
         runningMode: 'VIDEO',
         numHands: 1,
         minHandDetectionConfidence: 0.55,
         minHandPresenceConfidence: 0.55,
         minTrackingConfidence: 0.55,
       });
-    } catch {
-      // Fallback to CPU delegate if WebGL delegate isn't available
-      this.landmarker = await HandLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: modelPath,
-          delegate: 'CPU',
-        },
-        runningMode: 'VIDEO',
-        numHands: 1,
-      });
+
+    // iOS 上 GPU delegate 经常"挂住不返回"（不报错也不完成），直接走 CPU 更稳
+    const ua = navigator.userAgent || '';
+    const isIOS =
+      /iPad|iPhone|iPod/.test(ua) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    if (!isIOS) {
+      try {
+        this.landmarker = await this._timeout(build('GPU'), 15000, 'GPU_TIMEOUT');
+        return;
+      } catch {
+        // GPU 超时或失败 → 退回 CPU
+      }
     }
+
+    this.landmarker = await this._timeout(build('CPU'), 60000, 'ENGINE_TIMEOUT');
   }
 
   /**

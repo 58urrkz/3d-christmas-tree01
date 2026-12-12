@@ -302,6 +302,23 @@ els.clean.addEventListener('click', () => {
 
 els.skip.addEventListener('click', () => intro.skip());
 
+/** 引擎加载计时：把"卡住了"变成"还在下载第几秒" */
+let loadTimer = null;
+let loadStart = 0;
+function startLoadTicker() {
+  loadStart = Date.now();
+  clearInterval(loadTimer);
+  els.camStatus.textContent = '加载引擎 0s…';
+  loadTimer = setInterval(() => {
+    const sec = Math.round((Date.now() - loadStart) / 1000);
+    els.camStatus.textContent = `加载引擎 ${sec}s…（首次约 30MB）`;
+  }, 1000);
+}
+function stopLoadTicker() {
+  clearInterval(loadTimer);
+  loadTimer = null;
+}
+
 /** 开镜头后 7 秒还没识别到任何手势，提示一次怎么摆 */
 let watchdogTimer = null;
 let hintShown = false;
@@ -327,6 +344,7 @@ const tracker = new HandGestureTracker({
   canvasEl: els.hand,
   onStatus: (state, msg) => {
     if (state === 'active') {
+      stopLoadTicker();
       camOpen = true;
       els.cam.classList.add('is-open');
       els.camStatus.textContent = '手势已开启';
@@ -335,8 +353,9 @@ const tracker = new HandGestureTracker({
     } else if (state === 'requesting') {
       els.camStatus.textContent = '请允许摄像头';
     } else if (state === 'loading') {
-      els.camStatus.textContent = '加载识别引擎…';
+      startLoadTicker();
     } else {
+      stopLoadTicker();
       camOpen = false;
       els.cam.classList.remove('is-open');
       els.camStatus.textContent = msg || '未开启镜头';
@@ -404,12 +423,15 @@ els.cam.addEventListener('click', async () => {
   try {
     await tracker.start();
   } catch (err) {
+    stopLoadTicker();
     const code = err && err.message;
     const map = {
       PERMISSION_DENIED: '摄像头权限被拒绝，请在浏览器设置里允许后刷新页面',
       NO_CAMERA: '没有找到可用的摄像头',
       CAMERA_BUSY: '摄像头被其他应用占用了，关掉那个应用再试',
       NO_MEDIA_API: '当前浏览器不支持摄像头调用',
+      ENGINE_TIMEOUT: '识别引擎加载超时（首次要下 30MB），换 Wi-Fi 或稍后重试',
+      GPU_TIMEOUT: '显卡加速不可用，已自动改用 CPU',
     };
     els.camStatus.textContent = map[code] || '摄像头启动失败';
     toast(`⚠️ ${map[code] || '摄像头启动失败，可用下方按钮操作'}`, 3200);
