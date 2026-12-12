@@ -5,6 +5,9 @@ import { THEMES, THEME_ORDER } from './themes.js';
 import { IntroSequence } from './intro.js';
 import { initPhotoManager } from './photoManager.js';
 import { initMusic } from './audio.js';
+import { installBootGuard } from './bootGuard.js';
+
+installBootGuard();
 
 const container = document.getElementById('canvas-container');
 const scene = new TreeScene(container);

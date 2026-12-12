@@ -4,6 +4,9 @@ import { HandGestureTracker } from '../handTracker.js';
 import { THEMES, THEME_ORDER } from '../themes.js';
 import { initPhotoManager } from '../photoManager.js';
 import { initMusic } from '../audio.js';
+import { installBootGuard, showFatal, envInfo, BUILD_TAG } from '../bootGuard.js';
+
+installBootGuard();
 
 /**
  * 手机版页面（独立入口，不改动桌面版代码）
@@ -40,7 +43,17 @@ const els = {
   toast: $('m-toast'),
 };
 
-const scene = new TreeScene(els.canvas);
+let scene;
+try {
+  scene = new TreeScene(els.canvas);
+} catch (err) {
+  // 手机浏览器常见：不支持 WebGL2 / 关了硬件加速 / 内存不足
+  showFatal(
+    '3D 场景启动失败',
+    `${err && (err.message || err)}\n${envInfo()}\n提示：请用系统自带浏览器（Safari / Chrome）打开，不要用微信内置浏览器`
+  );
+  throw err;
+}
 
 /* ---------------- 视口自适应 ---------------- */
 function fitCamera() {
@@ -470,7 +483,7 @@ const debugBox = new URLSearchParams(location.search).has('debug')
 if (debugBox) {
   document.body.appendChild(debugBox);
   setInterval(() => {
-    debugBox.textContent = `引擎 ${Math.round(loadPct * 100)}% · 摄像头 ${camOpen ? '开' : '关'} · 识别帧 ${dbgFrames} · 手势 ${dbgGesture}`;
+    debugBox.textContent = `v${BUILD_TAG} · 引擎 ${Math.round(loadPct * 100)}% · 摄像头 ${camOpen ? '开' : '关'} · 帧 ${dbgFrames} · ${dbgGesture}`;
   }, 400);
 }
 
