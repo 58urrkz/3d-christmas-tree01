@@ -8,7 +8,7 @@
  */
 
 /** 每次发布改一下，用来确认手机打开的是不是最新版本 */
-export const BUILD_TAG = '1212-1620';
+export const BUILD_TAG = '1212-1712';
 
 let panel = null;
 let shown = 0;

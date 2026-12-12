@@ -15,9 +15,19 @@ const PREF_KEY = 'xmas-music';
 const TARGET_VOLUME = 0.32;
 
 export function initMusic({ onChange } = {}) {
-  const audio = new Audio();
-  audio.loop = true;
+  // iOS 的 <audio> 会被侧边静音拨片静音，<video playsinline> 不会。
+  // 播的是纯音频 mp3，用 video 元素只是借它的播放通道。
+  const audio = document.createElement('video');
+  audio.playsInline = true;
+  audio.setAttribute('playsinline', '');
+  audio.setAttribute('webkit-playsinline', '');
   audio.preload = 'auto';
+  audio.loop = true;
+  audio.muted = false;
+  audio.controls = false;
+  audio.style.cssText =
+    'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+  document.body.appendChild(audio);
 
   let hasTrack = false;
   let ready = false;
@@ -80,7 +90,6 @@ export function initMusic({ onChange } = {}) {
       try {
         blobUrl = await fetchAsBlob(url);
         audio.src = blobUrl;
-        audio.load();
         await waitCanPlay();
         hasTrack = true;
         ready = true;
@@ -94,7 +103,6 @@ export function initMusic({ onChange } = {}) {
 
     // 都下不下来就退回流式播放
     audio.src = SOURCES[0];
-    audio.load();
     ready = true;
     hasTrack = false;
     emit();
@@ -103,17 +111,25 @@ export function initMusic({ onChange } = {}) {
 
   async function play() {
     if (playing || !ready) return false;
+    setVolume(TARGET_VOLUME);
     try {
-      // 先给到目标音量再播，避免淡入定时器被节流时"有画面没声音"
-      setVolume(TARGET_VOLUME);
       await audio.play();
       playing = true;
       emit();
       return true;
     } catch {
-      playing = false;
-      emit();
-      return false;
+      // 资源还没就绪时 play() 会被 abort，等一帧再试一次
+      try {
+        await new Promise((r) => setTimeout(r, 120));
+        await audio.play();
+        playing = true;
+        emit();
+        return true;
+      } catch {
+        playing = false;
+        emit();
+        return false;
+      }
     }
   }
 
@@ -184,6 +200,9 @@ export function initMusic({ onChange } = {}) {
     },
     get wantOn() {
       return wantOn;
+    },
+    get loading() {
+      return wantOn && !ready;
     },
     get time() {
       return audio.currentTime || 0;
