@@ -536,3 +536,8 @@ body.m-intro-play .m-cam {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.m-debug {
+  transition: opacity 0.35s ease;
+  cursor: pointer;
+}

@@ -14,6 +14,13 @@ const SOURCES = [`${BASE}music/xmas-star.mp3`, `${BASE}music/xmas-star.wav`];
 const PREF_KEY = 'xmas-music';
 const TARGET_VOLUME = 0.32;
 
+// iOS 16.4+ 支持 audioSession，"playback" 表示按媒体播放处理（静音拨片不会静音）
+try {
+  if ('audioSession' in navigator) navigator.audioSession.type = 'playback';
+} catch {
+  /* 老浏览器忽略 */
+}
+
 export function initMusic({ onChange } = {}) {
   // iOS 的 <audio> 会被侧边静音拨片静音，<video playsinline> 不会。
   // 播的是纯音频 mp3，用 video 元素只是借它的播放通道。
@@ -25,8 +32,11 @@ export function initMusic({ onChange } = {}) {
   audio.loop = true;
   audio.muted = false;
   audio.controls = false;
+  // 注意：不能把媒体元素挪到屏幕外（iOS 会停止解码），放在视口角落、2px、几乎透明
   audio.style.cssText =
-    'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+    'position:fixed;right:0;bottom:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1';
+  audio.setAttribute('disablepictureinpicture', '');
+  audio.setAttribute('controlslist', 'nodownload');
   document.body.appendChild(audio);
 
   let hasTrack = false;
@@ -111,6 +121,12 @@ export function initMusic({ onChange } = {}) {
 
   async function play() {
     if (playing || !ready) return false;
+    audio.muted = false;
+    try {
+      if ('audioSession' in navigator) navigator.audioSession.type = 'playback';
+    } catch {
+      /* ignore */
+    }
     setVolume(TARGET_VOLUME);
     try {
       await audio.play();
@@ -158,6 +174,17 @@ export function initMusic({ onChange } = {}) {
   window.addEventListener('pointerdown', maybeResume);
   window.addEventListener('touchstart', maybeResume, { passive: true });
   window.addEventListener('keydown', maybeResume);
+
+  audio.addEventListener('playing', () => {
+    playing = true;
+    emit();
+  });
+  audio.addEventListener('pause', () => {
+    if (!audio.ended) {
+      playing = false;
+      emit();
+    }
+  });
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {

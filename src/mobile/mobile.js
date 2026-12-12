@@ -482,6 +482,12 @@ const debugBox = new URLSearchParams(location.search).has('debug')
   : null;
 if (debugBox) {
   document.body.appendChild(debugBox);
+  const hide = () => {
+    debugBox.style.opacity = '0';
+    setTimeout(() => debugBox.remove(), 400);
+  };
+  debugBox.addEventListener('click', hide);
+  setTimeout(hide, 20000);
   setInterval(() => {
     const a = `${music.ready ? '就绪' : '加载中'}${music.playing ? '▶' : '⏸'}${Math.floor(music.time)}s`;
     debugBox.textContent = `v${BUILD_TAG} · 引擎${Math.round(loadPct * 100)}% · 摄像头${camOpen ? '开' : '关'} · 帧${dbgFrames} · 音:${a}`;
