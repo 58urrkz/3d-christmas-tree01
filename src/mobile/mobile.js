@@ -483,7 +483,8 @@ const debugBox = new URLSearchParams(location.search).has('debug')
 if (debugBox) {
   document.body.appendChild(debugBox);
   setInterval(() => {
-    debugBox.textContent = `v${BUILD_TAG} · 引擎 ${Math.round(loadPct * 100)}% · 摄像头 ${camOpen ? '开' : '关'} · 帧 ${dbgFrames} · ${dbgGesture}`;
+    const a = `${music.ready ? '就绪' : '加载中'}${music.playing ? '▶' : '⏸'}${Math.floor(music.time)}s`;
+    debugBox.textContent = `v${BUILD_TAG} · 引擎${Math.round(loadPct * 100)}% · 摄像头${camOpen ? '开' : '关'} · 帧${dbgFrames} · 音:${a}`;
   }, 400);
 }
 
@@ -502,7 +503,21 @@ const music = initMusic({
 
 musicBtn.addEventListener('click', () => {
   const on = music.toggle();
-  toast(on ? '🎵 背景音乐已开启' : '🔇 背景音乐已关闭');
+  if (!on) {
+    toast('🔇 背景音乐已关闭');
+    return;
+  }
+  // iPhone 侧边静音开关会让网页音频完全没声，这里提示一下
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+  setTimeout(() => {
+    if (music.playing) {
+      toast(isIOS ? '🎵 音乐已开启（iPhone 请确认侧边静音开关已关）' : '🎵 背景音乐已开启');
+    } else if (!music.ready) {
+      toast('🎵 还在下载音乐，稍等几秒会自动播放');
+    } else {
+      toast('🎵 已开启，点一下画面任意处开始播放');
+    }
+  }, 400);
 });
 
 /* ---------------- 引擎预加载 ---------------- */

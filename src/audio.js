@@ -1,11 +1,12 @@
 /**
  * 背景音乐
  * ------------------------------------------------------------
- * 浏览器不允许无交互自动播放带声音的音频，所以策略是：
- *   1. 页面加载后先把整首歌下载完（避免边下边放出"一卡一卡"）
- *   2. 用户第一次点击 / 触摸 / 按键时开始播放
+ * 关键点：
+ *   1. 先把整首歌下载成 Blob 再播（避免边下边播的卡顿）
+ *   2. 移动端 Safari 的授权很严格：下载完成后自动 play() 会被拒绝，
+ *      所以每次触摸都尝试续播（用户点一下就有声）
  *   3. 开关状态记在 localStorage，下次沿用
- *   4. 切到后台标签页自动暂停，回来再继续
+ *   4. 切后台自动暂停，回来继续
  */
 
 const BASE = import.meta.env.BASE_URL;
@@ -17,97 +18,96 @@ export function initMusic({ onChange } = {}) {
   const audio = new Audio();
   audio.loop = true;
   audio.preload = 'auto';
-  audio.volume = 0;
 
   let hasTrack = false;
   let ready = false;
   let playing = false;
-  let unlocked = false;
   let wantOn = localStorage.getItem(PREF_KEY) !== 'off';
   let fadeTimer = null;
   let blobUrl = null;
-  let srcIndex = 0;
 
   const emit = () => onChange?.({ playing, hasTrack, wantOn, ready });
 
-  /**
-   * 把音频整段抓成 Blob 再播。
-   * 直接用 <audio src> 边下边播时，网络一抖就会卡；
-   * 先下完（2~3MB）再播放，之后完全是本地数据，不会卡。
-   */
-  async function prepare(index = 0) {
-    srcIndex = index;
+  function setVolume(v) {
+    // iOS Safari 会忽略 <audio> 的 volume，这里静默失败即可
     try {
-      const res = await fetch(SOURCES[index]);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const buf = await res.arrayBuffer();
-      blobUrl = URL.createObjectURL(new Blob([buf], { type: 'audio/mpeg' }));
-      audio.src = blobUrl;
-      audio.load();
-      await waitCanPlay();
-      hasTrack = true;
-      ready = true;
-      emit();
-      if (wantOn && unlocked) play();
+      audio.volume = Math.max(0, Math.min(1, v));
     } catch {
-      // 下载失败就退回直连（可能是 wav 或网络问题）
-      if (index < SOURCES.length - 1) {
-        prepare(index + 1);
-        return;
-      }
-      audio.src = SOURCES[index];
-      audio.load();
-      hasTrack = false;
-      emit();
+      /* ignore */
     }
   }
 
-  function waitCanPlay() {
-    return new Promise((resolve, reject) => {
-      const ok = () => {
-        cleanup();
-        resolve();
-      };
-      const fail = () => {
-        cleanup();
-        reject(new Error('decode failed'));
-      };
-      const cleanup = () => {
-        audio.removeEventListener('canplaythrough', ok);
-        audio.removeEventListener('error', fail);
-        clearTimeout(timer);
-      };
-      const timer = setTimeout(() => {
-        cleanup();
-        resolve(); // 超时也算可用，避免卡在"准备中"
-      }, 15000);
-      audio.addEventListener('canplaythrough', ok, { once: true });
-      audio.addEventListener('error', fail, { once: true });
-    });
-  }
-
-  function fadeTo(target, duration = 900) {
+  function fadeTo(target, duration = 700) {
     clearInterval(fadeTimer);
     const from = audio.volume;
     const start = performance.now();
     fadeTimer = setInterval(() => {
       const p = Math.min(1, (performance.now() - start) / duration);
-      audio.volume = Math.max(0, Math.min(1, from + (target - from) * p));
+      setVolume(from + (target - from) * p);
       if (p >= 1) clearInterval(fadeTimer);
     }, 40);
   }
 
-  async function play() {
-    if (playing) return true;
-    if (!ready) {
-      wantOn = true;
-      return false;
+  function waitCanPlay(timeout = 15000) {
+    return new Promise((resolve) => {
+      const done = () => {
+        cleanup();
+        resolve();
+      };
+      const cleanup = () => {
+        audio.removeEventListener('canplaythrough', done);
+        audio.removeEventListener('loadeddata', done);
+        audio.removeEventListener('error', done);
+        clearTimeout(timer);
+      };
+      const timer = setTimeout(done, timeout);
+      audio.addEventListener('canplaythrough', done, { once: true });
+      audio.addEventListener('loadeddata', done, { once: true });
+      audio.addEventListener('error', done, { once: true });
+    });
+  }
+
+  async function fetchAsBlob(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buf = await res.arrayBuffer();
+    if (!buf.byteLength) throw new Error('empty');
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/mpeg' }));
+  }
+
+  async function prepare() {
+    for (const url of SOURCES) {
+      try {
+        blobUrl = await fetchAsBlob(url);
+        audio.src = blobUrl;
+        audio.load();
+        await waitCanPlay();
+        hasTrack = true;
+        ready = true;
+        emit();
+        maybeResume();
+        return;
+      } catch {
+        /* 换下一个音源 */
+      }
     }
+
+    // 都下不下来就退回流式播放
+    audio.src = SOURCES[0];
+    audio.load();
+    ready = true;
+    hasTrack = false;
+    emit();
+    maybeResume();
+  }
+
+  async function play() {
+    if (playing || !ready) return false;
     try {
-      audio.volume = 0;
+      // 先给到目标音量再播，避免淡入定时器被节流时"有画面没声音"
+      setVolume(TARGET_VOLUME);
       await audio.play();
       playing = true;
-      fadeTo(TARGET_VOLUME);
       emit();
       return true;
     } catch {
@@ -120,26 +120,28 @@ export function initMusic({ onChange } = {}) {
   function pause() {
     if (!playing) return;
     playing = false;
-    fadeTo(0, 500);
+    fadeTo(0, 400);
     setTimeout(() => {
-      if (!playing) audio.pause();
-    }, 520);
+      if (!playing) {
+        audio.pause();
+        setVolume(TARGET_VOLUME);
+      }
+    }, 420);
     emit();
   }
 
-  /** 用户第一次交互时解锁播放 */
-  function unlock() {
-    if (unlocked) return;
-    unlocked = true;
-    window.removeEventListener('pointerdown', unlock);
-    window.removeEventListener('keydown', unlock);
-    window.removeEventListener('touchstart', unlock);
-    if (wantOn) play();
+  /**
+   * 每次交互都尝试续播：手机上下载完再 play() 时手势已过期会被拒，
+   * 用户再碰一下屏幕就能接上，所以这个监听一直留着。
+   */
+  function maybeResume() {
+    if (!wantOn || !ready || playing || document.hidden) return;
+    play();
   }
 
-  window.addEventListener('pointerdown', unlock);
-  window.addEventListener('keydown', unlock);
-  window.addEventListener('touchstart', unlock, { passive: true });
+  window.addEventListener('pointerdown', maybeResume);
+  window.addEventListener('touchstart', maybeResume, { passive: true });
+  window.addEventListener('keydown', maybeResume);
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
@@ -148,10 +150,10 @@ export function initMusic({ onChange } = {}) {
         playing = false;
         emit();
       }
-    } else if (wantOn && unlocked && ready && !playing) {
+    } else if (wantOn && ready && !playing) {
       audio.play().then(() => {
         playing = true;
-        fadeTo(TARGET_VOLUME);
+        setVolume(TARGET_VOLUME);
         emit();
       }).catch(() => {});
     }
@@ -160,22 +162,15 @@ export function initMusic({ onChange } = {}) {
   function toggle() {
     wantOn = !wantOn;
     localStorage.setItem(PREF_KEY, wantOn ? 'on' : 'off');
-    unlocked = true;
     if (wantOn) play();
     else pause();
     return wantOn;
   }
 
-  function setEnabled(on) {
-    if (on === wantOn) return;
-    toggle();
-  }
-
-  prepare(0);
+  prepare();
 
   return {
     toggle,
-    setEnabled,
     play,
     pause,
     get playing() {
@@ -189,6 +184,12 @@ export function initMusic({ onChange } = {}) {
     },
     get wantOn() {
       return wantOn;
+    },
+    get time() {
+      return audio.currentTime || 0;
+    },
+    get duration() {
+      return audio.duration || 0;
     },
   };
 }
