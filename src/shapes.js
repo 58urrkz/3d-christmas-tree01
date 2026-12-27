@@ -286,7 +286,7 @@ function createHeartFormation(count) {
  * 改完保存，页面会自动刷新。整块文字会自动缩放到合适宽度并居中，
  * 所以增删行、改长短都不用自己调坐标。
  * ============================================================ */
-const TEXT_LINES = [
+export const TEXT_LINES = [
   {
     text: '圣诞快乐',
     size: 186,

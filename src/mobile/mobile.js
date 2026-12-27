@@ -2,6 +2,12 @@ import './mobile.css';
 import { TreeScene } from '../treeScene.js';
 import { HandGestureTracker } from '../handTracker.js';
 import { THEMES, THEME_ORDER } from '../themes.js';
+import { initPhotoManager } from '../photoManager.js';
+import { initMusic } from '../audio.js';
+import { makePoster } from '../poster.js';
+import { installBootGuard, showFatal, envInfo, BUILD_TAG } from '../bootGuard.js';
+
+installBootGuard();
 
 /**
  * 手机版页面（独立入口，不改动桌面版代码）
@@ -38,7 +44,18 @@ const els = {
   toast: $('m-toast'),
 };
 
-const scene = new TreeScene(els.canvas);
+let scene;
+try {
+  // 手机端关掉倒影层省一个 draw call，极光保留
+  scene = new TreeScene(els.canvas, { reflection: false });
+} catch (err) {
+  // 手机浏览器常见：不支持 WebGL2 / 关了硬件加速 / 内存不足
+  showFatal(
+    '3D 场景启动失败',
+    `${err && (err.message || err)}\n${envInfo()}\n提示：请用系统自带浏览器（Safari / Chrome）打开，不要用微信内置浏览器`
+  );
+  throw err;
+}
 
 /* ---------------- 视口自适应 ---------------- */
 function fitCamera() {
@@ -197,6 +214,7 @@ const intro = {
       this.hud = true;
       document.body.classList.remove('m-intro-play');
       fitPhotoStage();
+      warmupEngine();
     }
     if (t >= 4.85) scene.controls.enabled = true;
   },
@@ -300,6 +318,41 @@ els.clean.addEventListener('click', () => {
 
 els.skip.addEventListener('click', () => intro.skip());
 
+/** 引擎加载计时：把"卡住了"变成"还在下载第几秒" */
+let loadTimer = null;
+let loadStart = 0;
+let loadPct = 0;
+function startLoadTicker() {
+  loadStart = Date.now();
+  loadPct = 0;
+  clearInterval(loadTimer);
+  els.camStatus.textContent = '加载引擎 0%';
+  loadTimer = setInterval(() => {
+    const sec = Math.round((Date.now() - loadStart) / 1000);
+    els.camStatus.textContent = loadPct > 0
+      ? `加载引擎 ${Math.round(loadPct * 100)}%`
+      : `加载引擎 ${sec}s…`;
+  }, 500);
+}
+function stopLoadTicker() {
+  clearInterval(loadTimer);
+  loadTimer = null;
+}
+
+/** 开镜头后 7 秒还没识别到任何手势，提示一次怎么摆 */
+let watchdogTimer = null;
+let hintShown = false;
+function startHandWatchdog() {
+  clearTimeout(watchdogTimer);
+  hintShown = false;
+  watchdogTimer = setTimeout(() => {
+    if (!camOpen || hintShown) return;
+    hintShown = true;
+    els.camStatus.textContent = '没识别到手';
+    toast('✋ 把手抬到小窗正中、五指张开，光线亮一点更准', 3600);
+  }, 7000);
+}
+
 /* ---------------- 手势 ---------------- */
 let lastGesture = 'none';
 let lastThumb = 0;
@@ -309,14 +362,26 @@ let camOpen = false;
 const tracker = new HandGestureTracker({
   videoEl: els.video,
   canvasEl: els.hand,
+  onProgress: (p) => {
+    loadPct = p;
+    if (p >= 1) els.camStatus.textContent = '正在初始化…';
+  },
   onStatus: (state, msg) => {
     if (state === 'active') {
+      stopLoadTicker();
+      scene.setRenderScale(0.72);
       camOpen = true;
       els.cam.classList.add('is-open');
       els.camStatus.textContent = '手势已开启';
-    } else if (state === 'loading' || state === 'requesting') {
-      els.camStatus.textContent = '开启中…';
+      toast('✋ 把手掌放进小窗里试试');
+      startHandWatchdog();
+    } else if (state === 'requesting') {
+      els.camStatus.textContent = '请允许摄像头';
+    } else if (state === 'loading') {
+      startLoadTicker();
     } else {
+      stopLoadTicker();
+      scene.setRenderScale(1);
       camOpen = false;
       els.cam.classList.remove('is-open');
       els.camStatus.textContent = msg || '未开启镜头';
@@ -328,7 +393,11 @@ const tracker = new HandGestureTracker({
       lastGesture = 'none';
       return;
     }
-    els.camStatus.textContent = `${res.gesture === 'ok' ? '👌' : ''}`.trim() || '识别中';
+    // 能走到这里说明已经识别到手（res.active = true）
+    dbgFrames += 1;
+    dbgGesture = res.gesture;
+    hintShown = true;
+    els.camStatus.textContent = res.gesture === 'none' ? '已识别到手' : '手势已识别';
     const now = performance.now();
 
     if (res.gesture !== lastGesture) {
@@ -381,10 +450,19 @@ els.cam.addEventListener('click', async () => {
   }
   try {
     await tracker.start();
-    toast('📷 试试握拳、比 ✌️ 或 👌');
-  } catch {
-    els.camStatus.textContent = '无法访问摄像头';
-    toast('⚠️ 没拿到摄像头权限，可用下方按钮操作');
+  } catch (err) {
+    stopLoadTicker();
+    const code = err && err.message;
+    const map = {
+      PERMISSION_DENIED: '摄像头权限被拒绝，请在浏览器设置里允许后刷新页面',
+      NO_CAMERA: '没有找到可用的摄像头',
+      CAMERA_BUSY: '摄像头被其他应用占用了，关掉那个应用再试',
+      NO_MEDIA_API: '当前浏览器不支持摄像头调用',
+      ENGINE_TIMEOUT: '识别引擎加载超时（首次要下 30MB），换 Wi-Fi 或稍后重试',
+      GPU_TIMEOUT: '显卡加速不可用，已自动改用 CPU',
+    };
+    els.camStatus.textContent = map[code] || '摄像头启动失败';
+    toast(`⚠️ ${map[code] || '摄像头启动失败，可用下方按钮操作'}`, 3200);
   }
 });
 
@@ -398,6 +476,95 @@ if (!secureOK) {
   els.cam.classList.add('is-blocked');
 }
 
+/* ---------------- 调试面板（?debug=1） ---------------- */
+let dbgFrames = 0;
+let dbgGesture = '-';
+const debugBox = new URLSearchParams(location.search).has('debug')
+  ? Object.assign(document.createElement('div'), { className: 'm-debug' })
+  : null;
+if (debugBox) {
+  document.body.appendChild(debugBox);
+  const hide = () => {
+    debugBox.style.opacity = '0';
+    setTimeout(() => debugBox.remove(), 400);
+  };
+  debugBox.addEventListener('click', hide);
+  setTimeout(hide, 20000);
+  setInterval(() => {
+    const a = `${music.ready ? '就绪' : '加载中'}${music.playing ? '▶' : '⏸'}${Math.floor(music.time)}s`;
+    debugBox.textContent = `v${BUILD_TAG} · 引擎${Math.round(loadPct * 100)}% · 摄像头${camOpen ? '开' : '关'} · 帧${dbgFrames} · 音:${a}`;
+  }, 400);
+}
+
+/* ---------------- 背景音乐 ---------------- */
+const musicBtn = $('m-music');
+const music = initMusic({
+  onChange: ({ playing, wantOn, hasTrack }) => {
+    if (!hasTrack) {
+      musicBtn.textContent = '🚫';
+      return;
+    }
+    musicBtn.textContent = playing ? '🔊' : wantOn ? '🔈' : '🔇';
+    musicBtn.classList.toggle('is-on', playing);
+  },
+});
+
+// 音频律动：树随音乐呼吸（无音乐时采样返回 null，画面保持原样）
+scene.setAudioSampler(() => music.sample());
+
+musicBtn.addEventListener('click', () => {
+  const on = music.toggle();
+  if (!on) {
+    toast('🔇 背景音乐已关闭');
+    return;
+  }
+  // iPhone 侧边静音开关会让网页音频完全没声，这里提示一下
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+  setTimeout(() => {
+    if (music.playing) {
+      toast(isIOS ? '🎵 音乐已开启（iPhone 请确认侧边静音开关已关）' : '🎵 背景音乐已开启');
+    } else if (!music.ready) {
+      toast('🎵 还在下载音乐，稍等几秒会自动播放');
+    } else {
+      toast('🎵 已开启，点一下画面任意处开始播放');
+    }
+  }, 400);
+});
+
+// 一键圣诞贺卡
+const posterBtn = $('m-poster');
+posterBtn.addEventListener('click', async () => {
+  posterBtn.disabled = true;
+  toast('🎴 正在生成贺卡…');
+  try {
+    const how = await makePoster({ scene });
+    toast(how === 'shared' ? '🎴 贺卡已分享' : '🎴 贺卡已保存');
+  } catch (err) {
+    console.error('poster failed:', err);
+    toast('⚠️ 贺卡生成失败，请重试');
+  } finally {
+    posterBtn.disabled = false;
+  }
+});
+
+/* ---------------- 引擎预加载 ---------------- */
+// 摄像头授权和引擎下载是两件事：先把 10MB 引擎在后台下完，
+// 用户点开小窗时几乎立刻可用（不然就要干等一两分钟）。
+function warmupEngine() {
+  if (!secureOK) return;
+  els.camStatus.textContent = '预加载引擎…';
+  tracker.preload().then((ok) => {
+    if (camOpen) return;
+    els.camStatus.textContent = ok ? '点击开启手势' : '引擎准备失败';
+  });
+}
+
+/* ---------------- 照片管理 ---------------- */
+initPhotoManager({
+  onUpdated: (sources) => scene.photoTree.setSources(sources),
+  onShow: () => applyFormation('photoWall', '🖼️ 照片已更新'),
+});
+
 /* ---------------- 启动 ---------------- */
 applyTheme('classic', false);
 updatePhotoUI();
@@ -408,3 +575,38 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft' && photoMode) photoPrev();
   else if (e.key === 'Escape' && photoMode) applyFormation('tree');
 });
+
+/* ---------------- 陀螺仪视差 ----------------
+ * 手机轻轻转动，树有轻微的侧倾视差（摇一摇有惊喜）。
+ * iOS 13+ 需要用户在任意点击里授权一次；其他平台直接监听。 */
+let gyroTilt = 0;
+(function initGyro() {
+  const onOrient = (e) => {
+    if (e.gamma == null) return;
+    const g = Math.max(-45, Math.min(45, e.gamma));
+    gyroTilt = -g / 45; // -1 ~ 1
+  };
+  if (
+    typeof DeviceOrientationEvent !== 'undefined' &&
+    typeof DeviceOrientationEvent.requestPermission === 'function'
+  ) {
+    const ask = () => {
+      window.removeEventListener('pointerdown', ask);
+      DeviceOrientationEvent.requestPermission()
+        .then((s) => {
+          if (s === 'granted') window.addEventListener('deviceorientation', onOrient);
+        })
+        .catch(() => {});
+    };
+    window.addEventListener('pointerdown', ask);
+  } else if ('DeviceOrientationEvent' in window) {
+    window.addEventListener('deviceorientation', onOrient);
+  }
+})();
+
+// 每帧把陀螺仪倾斜叠到树的滚转上（rootGroup.rotation.z 没有其他代码占用）
+scene.onFrame = ((prev) => (dt) => {
+  prev?.(dt);
+  const target = gyroTilt * 0.07;
+  scene.rootGroup.rotation.z += (target - scene.rootGroup.rotation.z) * Math.min(1, dt * 4);
+})(scene.onFrame);

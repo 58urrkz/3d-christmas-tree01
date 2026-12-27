@@ -14,6 +14,12 @@
     <!-- Center Toast for gesture/theme feedback -->
     <div id="toast" class="toast hidden"></div>
 
+    <!-- 张掌蓄力进度环（跟随手的位置） -->
+    <div id="charge-ring" class="charge-ring hidden"></div>
+
+    <!-- 开场结束时的相机闪光 -->
+    <div id="intro-flash" class="intro-flash"></div>
+
     <!-- Top-Left Title & Live Status -->
     <header class="hud-panel top-left hud-item">
       <div class="brand-row">
@@ -121,6 +127,7 @@
         <button class="theme-chip" data-theme="aurora" title="极光冰雪蓝" style="--chip:#38bdf8"></button>
         <button class="theme-chip" data-theme="sakura" title="梦幻玫瑰金" style="--chip:#f472b6"></button>
         <button class="theme-chip" data-theme="cyber" title="赛博霓虹夜" style="--chip:#e879f9"></button>
+        <button class="theme-chip" data-theme="ember" title="壁炉暖冬夜" style="--chip:#fb923c"></button>
       </div>
 
       <div class="dock-divider"></div>
@@ -130,6 +137,8 @@
         <button id="replay-btn" class="dock-btn" title="重播开头动画">▶ 开场</button>
         <button id="photo-prev" class="dock-btn photo-only" title="上一张 (←)">◀ 上一张</button>
         <button id="photo-next" class="dock-btn photo-only" title="下一张 (→)">下一张 ▶</button>
+        <button id="music-btn" class="dock-btn" title="背景音乐开关">🔇 音乐</button>
+        <button id="poster-btn" class="dock-btn" title="把当前画面做成圣诞贺卡">🎴 贺卡</button>
         <button id="autorotate-btn" class="dock-btn active" title="开关自动旋转">🔄 自转</button>
         <button id="hide-hud-btn" class="dock-btn" title="隐藏界面 (快捷键 H)">👁️ 纯净模式</button>
       </div>

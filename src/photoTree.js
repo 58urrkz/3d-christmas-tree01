@@ -108,6 +108,24 @@ function buildPolaroid(source, caption, size) {
   return toTexture(canvas);
 }
 
+/** 共享的径向辉光纹理：给 focus 照片加一层柔和背光 */
+let _glowTex = null;
+function getGlowTexture() {
+  if (_glowTex) return _glowTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255, 236, 190, 0.85)');
+  g.addColorStop(0.45, 'rgba(255, 220, 160, 0.32)');
+  g.addColorStop(1, 'rgba(255, 210, 150, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  _glowTex = toTexture(c);
+  return _glowTex;
+}
+
 export class PhotoTree {
   constructor() {
     this.group = new THREE.Group();
@@ -188,11 +206,28 @@ export class PhotoTree {
       const mesh = new THREE.Mesh(this.geometry, mat);
       mesh.visible = false;
 
+      // 背光晕：作为子节点跟随卡片的位置/朝向/缩放，只在展示时亮起
+      const glowMat = new THREE.MeshBasicMaterial({
+        map: getGlowTexture(),
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const glow = new THREE.Mesh(this.geometry, glowMat);
+      glow.scale.setScalar(1.9);
+      glow.position.z = -0.03;
+      glow.visible = false;
+      mesh.add(glow);
+
       const card = {
         mesh,
         mat,
         tex,
         depth,
+        glow,
+        glowMat,
         base: new THREE.Vector3(Math.cos(theta) * r, y, Math.sin(theta) * r),
         baseEuler: new THREE.Euler(
           (rand() - 0.5) * 0.5,
@@ -352,6 +387,11 @@ export class PhotoTree {
       card.curOpacity += (target - card.curOpacity) * Math.min(1, dt * 6);
       card.mat.opacity = card.curOpacity;
       card.mesh.visible = card.curOpacity > 0.02;
+
+      // 背光晕只在 focus 展示时亮起，树形态/隐藏态不发光
+      const glowOn = this.mode === 'focus' && card.mesh.visible;
+      card.glow.visible = glowOn;
+      if (glowOn) card.glowMat.opacity = card.curOpacity * 0.5 * p;
     }
 
     this.group.visible = this.visible && this.cards.some((c) => c.mesh.visible);
@@ -362,6 +402,7 @@ export class PhotoTree {
       this.group.remove(card.mesh);
       card.mat.dispose();
       card.tex.dispose();
+      card.glowMat?.dispose();
     }
     this.cards = [];
   }

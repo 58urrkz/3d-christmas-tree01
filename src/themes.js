@@ -1,11 +1,21 @@
 import * as THREE from 'three';
 
+/**
+ * 主题描述对象
+ * ------------------------------------------------------------
+ * 调色板字段（foliage/ribbon/...）：buildThemeColors 按角色取色，签名不变。
+ * 场景参数字段（可选，缺省即用默认）：
+ *   bloom  Bloom 基准强度（默认 0.42）
+ *   air    空气粒子：'snow' 下雪（默认）| 'ember' 壁炉火星上升
+ */
 export const THEMES = {
   classic: {
     id: 'classic',
     name: '经典翠绿鎏金',
     badge: '#22c55e',
     bgGlow: 'rgba(34, 197, 94, 0.16)',
+    bloom: 0.42,
+    air: 'snow',
     foliage: ['#0f5132', '#15803d', '#22c55e', '#4ade80'],
     ribbon: ['#fde047', '#fbbf24', '#fffbeb'],
     ornament: ['#ef4444', '#fbbf24', '#f97316', '#ffffff'],
@@ -21,6 +31,8 @@ export const THEMES = {
     name: '极光冰雪蓝',
     badge: '#38bdf8',
     bgGlow: 'rgba(56, 189, 248, 0.18)',
+    bloom: 0.46,
+    air: 'snow',
     foliage: ['#0e7490', '#0284c7', '#38bdf8', '#34d399'],
     ribbon: ['#e0f2fe', '#a5f3fc', '#ffffff'],
     ornament: ['#818cf8', '#22d3ee', '#f0f9ff', '#34d399'],
@@ -36,6 +48,8 @@ export const THEMES = {
     name: '梦幻玫瑰金',
     badge: '#f472b6',
     bgGlow: 'rgba(244, 114, 182, 0.18)',
+    bloom: 0.42,
+    air: 'snow',
     foliage: ['#9d174d', '#db2777', '#f472b6', '#fbcfe8'],
     ribbon: ['#fde68a', '#fcd34d', '#fffbeb'],
     ornament: ['#fbbf24', '#c084fc', '#fff1f2', '#fb7185'],
@@ -51,6 +65,8 @@ export const THEMES = {
     name: '赛博霓虹夜',
     badge: '#e879f9',
     bgGlow: 'rgba(232, 121, 249, 0.18)',
+    bloom: 0.5,
+    air: 'snow',
     foliage: ['#4c1d95', '#7e22ce', '#d946ef', '#06b6d4'],
     ribbon: ['#00f5d4', '#5eead4', '#facc15'],
     ornament: ['#facc15', '#f43f5e', '#22d3ee', '#e879f9'],
@@ -61,9 +77,26 @@ export const THEMES = {
     snowflake: ['#67e8f9', '#e879f9', '#a78bfa', '#ffffff'],
     nebula: ['#e879f9', '#00f5d4', '#facc15', '#8b5cf6', '#f43f5e'],
   },
+  ember: {
+    id: 'ember',
+    name: '壁炉暖冬夜',
+    badge: '#fb923c',
+    bgGlow: 'rgba(251, 146, 60, 0.18)',
+    bloom: 0.38,
+    air: 'ember',
+    foliage: ['#7c2d12', '#b45309', '#d97706', '#f59e0b'],
+    ribbon: ['#fde68a', '#fbbf24', '#fff7ed'],
+    ornament: ['#ef4444', '#fb923c', '#fde68a', '#ffffff'],
+    star: ['#fef08a', '#fdba74', '#ffffff'],
+    base: ['#fb923c', '#fde68a', '#fbbf24'],
+    heart: ['#fb7185', '#f97316', '#fde68a', '#fb923c'],
+    text: ['#fde68a', '#fbbf24', '#fff7ed', '#fb923c'],
+    snowflake: ['#fdba74', '#fde68a', '#fff7ed', '#fb923c'],
+    nebula: ['#f97316', '#fbbf24', '#ef4444', '#fde68a', '#fb923c'],
+  },
 };
 
-export const THEME_ORDER = ['classic', 'aurora', 'sakura', 'cyber'];
+export const THEME_ORDER = ['classic', 'aurora', 'sakura', 'cyber', 'ember'];
 
 /**
  * Generates normalized RGB color array (length = count * 3) for a given formation & theme.

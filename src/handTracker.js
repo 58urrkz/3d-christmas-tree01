@@ -111,6 +111,96 @@ export class HandGestureTracker {
     this.accentColor = color;
   }
 
+  /** 支持 SIMD 的浏览器用 internal 版 wasm，否则用 module 版 */
+  async _supportsSimd() {
+    try {
+      return WebAssembly.validate(
+        new Uint8Array([
+          0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0,
+          65, 0, 253, 15, 26, 11,
+        ])
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** 单个文件带进度下载；signal 可中断；12 秒没数据判定卡死 */
+  async _download(url, onProgress, signal) {
+    const res = await fetch(url, { signal, cache: 'force-cache' });
+    if (!res.ok) throw new Error('ASSET_MISSING');
+    const total = Number(res.headers.get('content-length')) || 0;
+
+    if (!res.body) {
+      const buf = await res.arrayBuffer();
+      onProgress(buf.byteLength, total || buf.byteLength);
+      return;
+    }
+
+    const reader = res.body.getReader();
+    let got = 0;
+    let lastTick = performance.now();
+    let rejectStall;
+    const stall = new Promise((_, reject) => {
+      rejectStall = () => reject(new Error('NETWORK_STALL'));
+    });
+    const timer = setInterval(() => {
+      if (performance.now() - lastTick > 12000) {
+        try {
+          reader.cancel();
+        } catch {
+          /* ignore */
+        }
+        rejectStall();
+      }
+    }, 1000);
+
+    try {
+      for (;;) {
+        const { done, value } = await Promise.race([reader.read(), stall]);
+        if (done) break;
+        got += value.byteLength;
+        lastTick = performance.now();
+        onProgress(got, total || got + 1);
+      }
+    } finally {
+      clearInterval(timer);
+    }
+  }
+
+  /**
+   * wasm 同时从 CDN 和本站下载，用先到的那个（CDN 有 gzip，通常快很多），
+   * 慢的那条直接中断，不浪费流量。
+   */
+  async _raceWasm(cdnUrl, localUrl, onProgress) {
+    const withSignal = (url) => {
+      const ctrl = new AbortController();
+      return { ctrl, p: this._download(url, onProgress, ctrl.signal) };
+    };
+    const a = withSignal(cdnUrl);
+    const b = withSignal(localUrl);
+
+    try {
+      const winner = await Promise.any([
+        a.p.then(() => 'cdn'),
+        b.p.then(() => 'local'),
+      ]);
+      (winner === 'cdn' ? b : a).ctrl.abort();
+      return winner;
+    } catch {
+      throw new Error('NETWORK_STALL');
+    }
+  }
+
+  /** 给异步操作加超时，避免某些浏览器挂死不出结果 */
+  _timeout(promise, ms, code) {
+    let timer = null;
+    const guard = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(code)), ms);
+    });
+    return Promise.race([promise, guard]).finally(() => clearTimeout(timer));
+  }
+
   async init() {
     if (this.landmarker) return;
     this.onStatus?.('loading', '正在加载手势识别引擎...');
@@ -119,47 +209,128 @@ export class HandGestureTracker {
     const wasmRoot = `${base}wasm`;
     const modelPath = `${base}models/hand_landmarker.task`;
 
-    const vision = await FilesetResolver.forVisionTasks(wasmRoot);
+    // 1) wasm：CDN 与本站并行下载，谁先到用谁（CDN 有 gzip，能省一大半流量）
+    const simd = await this._supportsSimd();
+    const wasmFile = simd ? 'vision_wasm_internal.wasm' : 'vision_wasm_module_internal.wasm';
+    const cdnRoot = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm';
+
+    let wasmBase = wasmRoot;
+    let cdnOK = false;
     try {
-      this.landmarker = await HandLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: modelPath,
-          delegate: 'GPU',
-        },
+      const winner = await this._raceWasm(
+        `${cdnRoot}/${wasmFile}`,
+        `${wasmRoot}/${wasmFile}`,
+        (got, total) => this.onProgress?.(Math.min(0.65, (got / total) * 0.65))
+      );
+      cdnOK = winner === 'cdn';
+      wasmBase = cdnOK ? cdnRoot : wasmRoot;
+    } catch {
+      // 两条都失败，仍让 MediaPipe 自己再试一次本站
+    }
+
+    // 2) 模型只能从本站下载（7.5MB）
+    try {
+      await this._download(modelPath, (got, total) => {
+        this.onProgress?.(0.65 + Math.min(0.34, (got / total) * 0.34));
+      });
+    } catch {
+      /* 交给 FilesetResolver 之后的流程处理 */
+    }
+    this.onProgress?.(1);
+    this.onStatus?.('loading', cdnOK ? '引擎已缓存，正在初始化...' : '正在初始化引擎...');
+
+    const vision = await this._timeout(
+      FilesetResolver.forVisionTasks(wasmBase),
+      90000,
+      'ENGINE_TIMEOUT'
+    );
+
+    const build = (delegate) =>
+      HandLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: modelPath, delegate },
         runningMode: 'VIDEO',
         numHands: 1,
         minHandDetectionConfidence: 0.55,
         minHandPresenceConfidence: 0.55,
         minTrackingConfidence: 0.55,
       });
-    } catch {
-      // Fallback to CPU delegate if WebGL delegate isn't available
-      this.landmarker = await HandLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: modelPath,
-          delegate: 'CPU',
+
+    // iOS 上 GPU delegate 经常"挂住不返回"（不报错也不完成），直接走 CPU 更稳
+    const ua = navigator.userAgent || '';
+    const isIOS =
+      /iPad|iPhone|iPod/.test(ua) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    if (!isIOS) {
+      try {
+        this.landmarker = await this._timeout(build('GPU'), 15000, 'GPU_TIMEOUT');
+        return;
+      } catch {
+        // GPU 超时或失败 → 退回 CPU
+      }
+    }
+
+    this.landmarker = await this._timeout(build('CPU'), 60000, 'ENGINE_TIMEOUT');
+  }
+
+  /**
+   * 先要摄像头、再加载识别引擎。
+   * 顺序不能反：iOS Safari 要求 getUserMedia 必须发生在用户点击的同步调用链里，
+   * 一旦先 await 下载 wasm（几秒），手势上下文就失效，会直接抛 NotAllowedError。
+   */
+  async requestCamera() {
+    if (this.stream) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('NO_MEDIA_API');
+    }
+
+    this.onStatus?.('requesting', '正在请求摄像头权限...');
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+          facingMode: 'user',
         },
-        runningMode: 'VIDEO',
-        numHands: 1,
+        audio: false,
+      });
+    } catch (err) {
+      const name = err && err.name;
+      if (name === 'NotAllowedError' || name === 'SecurityError') throw new Error('PERMISSION_DENIED');
+      if (name === 'NotFoundError' || name === 'OverconstrainedError') throw new Error('NO_CAMERA');
+      if (name === 'NotReadableError') throw new Error('CAMERA_BUSY');
+      throw err;
+    }
+
+    this.videoEl.srcObject = this.stream;
+    this.videoEl.muted = true;
+    try {
+      await this.videoEl.play();
+    } catch {
+      // 部分浏览器（尤其 iOS）此时还没解码出首帧，等 loadedmetadata 再播一次
+      await new Promise((resolve) => {
+        const done = () => resolve();
+        this.videoEl.addEventListener('loadedmetadata', () => {
+          this.videoEl.play().catch(() => {}).finally(done);
+        }, { once: true });
+        setTimeout(done, 3000);
       });
     }
   }
 
+  /** 预加载识别引擎（可以在用户点开镜头之前先跑起来，减少等待） */
+  async preload() {
+    try {
+      await this.init();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async start() {
+    await this.requestCamera();
     await this.init();
-    this.onStatus?.('requesting', '正在请求摄像头权限...');
-
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        width: { ideal: 640 },
-        height: { ideal: 480 },
-        facingMode: 'user',
-      },
-      audio: false,
-    });
-
-    this.videoEl.srcObject = this.stream;
-    await this.videoEl.play();
 
     this.canvasEl.width = this.videoEl.videoWidth || 320;
     this.canvasEl.height = this.videoEl.videoHeight || 240;
@@ -190,8 +361,14 @@ export class HandGestureTracker {
 
     if (this.videoEl.readyState < 2) return;
     const now = performance.now();
+
+    // 检测限流：手势识别每帧都跑会把主线程吃满（表现为音乐一卡一卡），
+    // 16~18fps 对识别足够，手感和声音都稳。
+    if (now - (this.lastDetectAt || 0) < 55) return;
+
     if (this.videoEl.currentTime === this.lastVideoTime) return;
     this.lastVideoTime = this.videoEl.currentTime;
+    this.lastDetectAt = now;
 
     const results = this.landmarker.detectForVideo(this.videoEl, now);
     this._drawPreview(results);

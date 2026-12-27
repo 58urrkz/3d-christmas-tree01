@@ -55,6 +55,52 @@ body {
   transition: opacity 0.35s ease, transform 0.35s ease;
 }
 
+/* 张掌蓄力进度环 */
+.charge-ring {
+  --p: 0deg;
+  position: fixed;
+  z-index: 12;
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
+  border-radius: 50%;
+  background: conic-gradient(var(--gold) var(--p), rgba(255, 255, 255, 0.12) 0deg);
+  -webkit-mask: radial-gradient(circle, transparent 58%, #000 60%);
+  mask: radial-gradient(circle, transparent 58%, #000 60%);
+  pointer-events: none;
+  filter: drop-shadow(0 0 8px rgba(253, 224, 71, 0.55));
+}
+
+.charge-ring.hidden {
+  display: none;
+}
+
+/* 开场结尾的相机闪光 */
+.intro-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.intro-flash.play {
+  animation: camera-flash 0.55s ease-out;
+}
+
+@keyframes camera-flash {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 body.hud-hidden .hud-item {
   opacity: 0;
   pointer-events: none;

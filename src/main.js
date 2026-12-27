@@ -3,6 +3,12 @@ import { TreeScene } from './treeScene.js';
 import { HandGestureTracker, GESTURE_META } from './handTracker.js';
 import { THEMES, THEME_ORDER } from './themes.js';
 import { IntroSequence } from './intro.js';
+import { initPhotoManager } from './photoManager.js';
+import { initMusic } from './audio.js';
+import { makePoster } from './poster.js';
+import { installBootGuard } from './bootGuard.js';
+
+installBootGuard();
 
 const container = document.getElementById('canvas-container');
 const scene = new TreeScene(container);
@@ -44,6 +50,7 @@ const introOverlay = document.getElementById('intro-overlay');
 const introTitleEl = document.getElementById('intro-title');
 const introSkipBtn = document.getElementById('intro-skip');
 const replayBtn = document.getElementById('replay-btn');
+const introFlashEl = document.getElementById('intro-flash');
 
 let toastTimer = null;
 function showToast(msg) {
@@ -77,6 +84,10 @@ const intro = new IntroSequence({
       introTitleEl.classList.remove('show');
       introSkipBtn.classList.add('hidden');
       if (!introSkipped) {
+        // 相机闪光彩蛋（仅自然播完时触发，跳过/重播收尾不闪）
+        introFlashEl.classList.remove('play');
+        void introFlashEl.offsetWidth;
+        introFlashEl.classList.add('play');
         showToast('🖱️ 拖拽旋转 · 右上「开启镜头」可隔空手势操控');
       }
       introSkipped = false;
@@ -160,6 +171,23 @@ let lastPointTriggerTime = 0;
 let lastThumbFireworkTime = 0;
 let cameraActive = false;
 
+/* 张掌蓄力：保持 450ms 才炸开星云，顺带过滤误触 */
+const chargeRing = document.getElementById('charge-ring');
+let openChargeStart = 0;
+const OPEN_CHARGE_MS = 450;
+
+function hideCharge() {
+  chargeRing.classList.add('hidden');
+  openChargeStart = 0;
+}
+
+function showCharge(x, y, p) {
+  chargeRing.classList.remove('hidden');
+  chargeRing.style.left = `${x * window.innerWidth}px`;
+  chargeRing.style.top = `${y * window.innerHeight}px`;
+  chargeRing.style.setProperty('--p', `${Math.round(p * 360)}deg`);
+}
+
 const tracker = new HandGestureTracker({
   videoEl,
   canvasEl: handCanvasEl,
@@ -194,6 +222,7 @@ const tracker = new HandGestureTracker({
         gestureStatusTextEl.textContent = '未检测到手掌 · 请将手放在镜头前';
       }
       lastTriggeredGesture = 'none';
+      hideCharge();
       return;
     }
 
@@ -201,6 +230,23 @@ const tracker = new HandGestureTracker({
     gestureStatusTextEl.textContent = `${meta.icon} ${meta.label}`;
 
     const now = performance.now();
+
+    // 张开手掌（非照片模式）：蓄力 450ms → 星云炸开 + 一发烟花
+    if (res.gesture === 'open' && scene.currentFormation !== 'photoWall') {
+      if (lastTriggeredGesture !== 'open') {
+        if (!openChargeStart) openChargeStart = now;
+        const p = Math.min(1, (now - openChargeStart) / OPEN_CHARGE_MS);
+        showCharge(res.x, res.y, p);
+        if (p >= 1) {
+          lastTriggeredGesture = 'open';
+          hideCharge();
+          applyFormation('nebula', '🖐️ 蓄力完成 · 星云粒子散开');
+          scene.triggerFirework(1);
+        }
+      }
+      return;
+    }
+    hideCharge();
 
     if (res.gesture !== lastTriggeredGesture) {
       lastTriggeredGesture = res.gesture;
@@ -237,7 +283,7 @@ const tracker = new HandGestureTracker({
       } else if (res.gesture === 'thumb_up') {
         applyFormation('snowflake', '👍 点赞 · 水晶雪花 & 烟花绽放');
         if (now - lastThumbFireworkTime > 1200) {
-          scene.triggerFirework(3);
+          scene.triggerFirework(3, { launch: true });
           lastThumbFireworkTime = now;
         }
       } else if (res.gesture === 'point') {
@@ -289,7 +335,7 @@ themeButtons.forEach((btn) => {
 });
 
 fireworkBtn.addEventListener('click', () => {
-  scene.triggerFirework(3);
+  scene.triggerFirework(3, { launch: true });
   showToast('🎆 节日烟花绽放！');
 });
 
@@ -341,7 +387,7 @@ window.addEventListener('keydown', (e) => {
   } else if (e.key.toLowerCase() === 't') cycleTheme();
   else if (e.key === ' ') {
     e.preventDefault();
-    scene.triggerFirework(3);
+    scene.triggerFirework(3, { launch: true });
   } else if (e.key.toLowerCase() === 'h') {
     setHudHidden(!document.body.classList.contains('hud-hidden'));
   }
@@ -350,6 +396,56 @@ window.addEventListener('keydown', (e) => {
 // Initialize default theme styling
 applyTheme('classic', false);
 
-// 进场即播放开场动画
+// 背景音乐
+const musicBtn = document.getElementById('music-btn');
+const music = initMusic({
+  onChange: ({ playing, wantOn, hasTrack }) => {
+    if (!hasTrack) {
+      musicBtn.textContent = '🚫 无音乐';
+      musicBtn.title = '没有找到音乐文件';
+      return;
+    }
+    musicBtn.textContent = playing ? '🔊 音乐' : wantOn ? '🔈 音乐' : '🔇 音乐';
+    musicBtn.classList.toggle('active', playing);
+  },
+});
+
+musicBtn.addEventListener('click', () => {
+  const on = music.toggle();
+  showToast(on ? '🎵 背景音乐已开启' : '🔇 背景音乐已关闭');
+});
+
+// 音频律动：树随音乐呼吸（无音乐时采样返回 null，画面保持原样）
+scene.setAudioSampler(() => music.sample());
+
+// 一键圣诞贺卡
+const posterBtn = document.getElementById('poster-btn');
+posterBtn.addEventListener('click', async () => {
+  posterBtn.disabled = true;
+  showToast('🎴 正在生成贺卡…');
+  try {
+    const how = await makePoster({ scene });
+    showToast(how === 'shared' ? '🎴 贺卡已分享' : '🎴 贺卡已保存到下载');
+  } catch (err) {
+    console.error('poster failed:', err);
+    showToast('⚠️ 贺卡生成失败，请重试');
+  } finally {
+    posterBtn.disabled = false;
+  }
+});
+
+// 照片管理：在线上传 / 本地保存 / 清空重选
+initPhotoManager({
+  onUpdated: (sources) => scene.photoTree.setSources(sources),
+  onShow: () => applyFormation('photoWall', '🖼️ 照片已更新'),
+});
+
+// 进场即播放开场动画（?skipintro=1 直接跳到最终状态，便于测试/老用户）
 updatePhotoUI();
-intro.start();
+if (new URLSearchParams(location.search).has('skipintro')) {
+  introSkipped = true;
+  welcomeModal.classList.add('hidden');
+  intro.finish();
+} else {
+  intro.start();
+}
